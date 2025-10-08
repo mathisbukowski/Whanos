@@ -25,6 +25,21 @@ jobs:
           git config user.name "${{ github.actor }}"
           git config user.email "${{ github.actor }}@users.noreply.github.com"
 
+      - name: Skip if this is the mirror repo
+        run: |
+          set -e
+          if [ -z "${{ secrets.MIRROR_SSH_REPO }}" ]; then
+            echo "MIRROR_SSH_REPO not set — cannot determine mirror target. Continuing."
+          else
+            # extract owner/repo from git@host:owner/repo.git
+            TARGET=$(echo "${{ secrets.MIRROR_SSH_REPO }}" | sed -n 's/.*@[^:]*:\(.*\)\.git/\1/p')
+            echo "Mirror target parsed as: ${TARGET}"
+            if [ "${TARGET}" = "${GITHUB_REPOSITORY}" ]; then
+              echo "Current repository (${GITHUB_REPOSITORY}) is the mirror target; exiting to avoid push loop."
+              exit 0
+            fi
+          fi
+
       - name: Start ssh-agent and add key
         uses: webfactory/ssh-agent@v0.9.0
         with:
