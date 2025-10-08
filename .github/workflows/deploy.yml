@@ -1,0 +1,44 @@
+name: Mirror deploy
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch: {}
+
+concurrency:
+  group: mirror-deploy
+  cancel-in-progress: true
+
+jobs:
+  mirror:
+    name: Mirror repository
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository (fetch all refs)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Configure Git
+        run: |
+          git config user.name "${{ github.actor }}"
+          git config user.email "${{ github.actor }}@users.noreply.github.com"
+
+      - name: Push to mirror
+        env:
+          MIRROR_REPO_URL: ${{ secrets.MIRROR_REPO_URL }}
+          MIRROR_PAT: ${{ secrets.MIRROR_PAT }}
+        run: |
+          set -euo pipefail
+          if [ -z "${MIRROR_REPO_URL:-}" ] || [ -z "${MIRROR_PAT:-}" ]; then
+            echo "Secrets MIRROR_REPO_URL and MIRROR_PAT must be set."
+            exit 1
+          fi
+
+          # Build authenticated URL (token is not printed)
+          AUTH_URL="${MIRROR_REPO_URL/https:\/\//https:\/\/x-access-token:${MIRROR_PAT}@}"
+
+          echo "Pushing mirror to: ${MIRROR_REPO_URL}"
+
+          git push --mirror "${AUTH_URL}"
