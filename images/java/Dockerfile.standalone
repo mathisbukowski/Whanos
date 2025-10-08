@@ -1,0 +1,16 @@
+FROM maven:3-eclipse-temurin-21
+
+SHELL ["/bin/bash", "-c"]
+
+WORKDIR /app
+
+COPY pom.xml .
+RUN mvn dependency:go-offline
+
+COPY app/ app/
+
+RUN mvn package && \
+    mv target/app.jar /app/app.jar && \
+    rm -rf app/ target/ pom.xml src/ ~/.m2
+
+CMD ["java", "-jar", "app.jar"]

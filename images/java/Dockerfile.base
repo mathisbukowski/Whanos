@@ -1,0 +1,7 @@
+FROM eclipse-temurin:21-jre
+
+SHELL ["/bin/bash", "-c"]
+
+WORKDIR /app
+
+CMD ["java", "-jar", "app.jar"]
