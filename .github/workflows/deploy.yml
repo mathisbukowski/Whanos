@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   mirror:
-    name: Mirror repository
+    name: Mirror repository (SSH)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository (fetch all refs)
@@ -25,20 +25,35 @@ jobs:
           git config user.name "${{ github.actor }}"
           git config user.email "${{ github.actor }}@users.noreply.github.com"
 
-      - name: Push to mirror
+      - name: Start ssh-agent and add key
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.MIRROR_SSH_PRIVATE_KEY }}
+
+      - name: Add mirror host to known_hosts
+        run: |
+          set -e
+          if [ -z "${{ secrets.MIRROR_REPO_URL }}" ]; then
+            echo "Secret MIRROR_SSH_REPO must be set (example: git@github.com:owner/repo.git)"
+            exit 1
+          fi
+          # Extract host (between @ and :) from an SSH URL like git@github.com:owner/repo.git
+          HOST=$(echo "${{ secrets.MIRROR_REPO_URL }}" | sed -n 's/.*@\([^:]*\):.*/\1/p')
+          if [ -z "$HOST" ]; then
+            echo "Could not parse host from MIRROR_SSH_REPO"
+            exit 1
+          fi
+          ssh-keyscan -t rsa,dsa,ecdsa,ed25519 "$HOST" >> ~/.ssh/known_hosts
+
+      - name: Push to mirror via SSH
         env:
           MIRROR_REPO_URL: ${{ secrets.MIRROR_REPO_URL }}
-          MIRROR_PAT: ${{ secrets.MIRROR_PAT }}
         run: |
           set -euo pipefail
-          if [ -z "${MIRROR_REPO_URL:-}" ] || [ -z "${MIRROR_PAT:-}" ]; then
-            echo "Secrets MIRROR_REPO_URL and MIRROR_PAT must be set."
+          if [ -z "${MIRROR_REPO_URL:-}" ]; then
+            echo "Secret MIRROR_REPO_URL must be set."
             exit 1
           fi
 
-          # Build authenticated URL (token is not printed)
-          AUTH_URL="${MIRROR_REPO_URL/https:\/\//https:\/\/x-access-token:${MIRROR_PAT}@}"
-
           echo "Pushing mirror to: ${MIRROR_REPO_URL}"
-
-          git push --mirror "${AUTH_URL}"
+          git push --mirror "${MIRROR_REPO_URL}"
