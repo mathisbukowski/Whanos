@@ -33,12 +33,11 @@ jobs:
       - name: Add mirror host to known_hosts
         run: |
           set -e
-          if [ -z "${{ secrets.MIRROR_REPO_URL }}" ]; then
+          if [ -z "${{ secrets.MIRROR_SSH_REPO }}" ]; then
             echo "Secret MIRROR_SSH_REPO must be set (example: git@github.com:owner/repo.git)"
             exit 1
           fi
-          # Extract host (between @ and :) from an SSH URL like git@github.com:owner/repo.git
-          HOST=$(echo "${{ secrets.MIRROR_REPO_URL }}" | sed -n 's/.*@\([^:]*\):.*/\1/p')
+          HOST=$(echo "${{ secrets.MIRROR_SSH_REPO }}" | sed -n 's/.*@\([^:]*\):.*/\1/p')
           if [ -z "$HOST" ]; then
             echo "Could not parse host from MIRROR_SSH_REPO"
             exit 1
@@ -47,13 +46,13 @@ jobs:
 
       - name: Push to mirror via SSH
         env:
-          MIRROR_REPO_URL: ${{ secrets.MIRROR_REPO_URL }}
+          MIRROR_SSH_REPO: ${{ secrets.MIRROR_SSH_REPO }}
         run: |
           set -euo pipefail
-          if [ -z "${MIRROR_REPO_URL:-}" ]; then
-            echo "Secret MIRROR_REPO_URL must be set."
+          if [ -z "${MIRROR_SSH_REPO:-}" ]; then
+            echo "Secret MIRROR_SSH_REPO must be set."
             exit 1
           fi
 
-          echo "Pushing mirror to: ${MIRROR_REPO_URL}"
-          git push --mirror "${MIRROR_REPO_URL}"
+          echo "Pushing mirror to: ${MIRROR_SSH_REPO}"
+          git push --mirror "${MIRROR_SSH_REPO}"
