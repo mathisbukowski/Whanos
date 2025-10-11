@@ -1,0 +1,113 @@
+---
+
+- name: Deploy whanos configuration
+  hosts: whanos-server
+  become: yes
+
+  vars:
+    docker_registry_port: : "{{ lookup('env', 'DOCKER_REGISTRY_PORT') | default('5000', true) }}"
+    jenkins_admin_password: "{{ lookup('env', 'JENKINS_ADMIN_PASSWORD') }}"
+    jenkins_agent_port: "{{ lookup('env', 'JENKINS_AGENT_PORT') | default('50000', true) }}"
+    jenkins_username: "{{ lookup('env', 'JENKINS_USERNAME') | default('admin', true) }}"
+    jenkins_client_port: "{{ lookup('env', 'JENKINS_CLIENT_PORT') | default('8080', true) }}"
+
+  tasks:
+    - name: Update and upgrade apt packages
+      apt:
+        update_cache: yes
+        upgrade: dist
+        cache_valid_time: 3600
+      
+    - name: Install required packages
+      apt:
+        name:
+          - apt-transport-https
+          - ca-certificates
+          - curl
+          - gnupg
+          - lsb-release
+          - python3-pip
+        state: present
+
+    - name: Add Docker's official GPG key
+      apt_key:
+        url: https://download.docker.com/linux/ubuntu/gpg
+        state: present
+      when: ansible_facts['os_family'] == 'Debian'
+      register: docker_gpg_key
+      changed_when: docker_gpg_key.changed
+
+    - name: Set up the Docker repository
+      apt_repository:
+        repo: deb [arch=amd64] https://download.docker.com/linux/ubuntu
+        state: present
+        filename: docker
+        codename: "{{ ansible_facts['distribution_release'] }}"
+      when: ansible_facts['os_family'] == 'Debian'
+      register: docker_repo
+      changed_when: docker_repo.changed
+    
+    - name: Install Docker Engine
+      apt:
+        name:
+          - docker-ce
+          - containerd.io
+        state: present
+      when: ansible_facts['os_family'] == 'Debian'
+      register: docker_install
+      changed_when: docker_install.changed
+
+    - name: Start and enable Docker service
+      systemd:
+        name: docker
+        state: started
+        enabled: yes
+      
+    - name: Init Docker registery
+      docker_container:
+        name: registry
+        image: registry:2
+        state: started
+        restart_policy: always
+        ports:
+          - "{{ docker_registry_port }}:5000"
+        volumes:
+          - /opt/registry/data:/var/lib/registry
+        
+    - name: Jenkins Setup
+      file:
+        path: /var/jenkins_home
+        state: directory
+        mode: '0755'
+
+    - name: Run Jenkins container
+      docker_container:
+        name: jenkins
+        image: jenkins/jenkins:lts
+        state: started
+        restart_policy: always
+        ports:
+          - "{{ jenkins_client_port }}:8080"
+          - "{{ jenkins_agent_port }}:50000"
+        volumes:
+          - /var/jenkins_home:/var/jenkins_home
+        env:
+          JENKINS_ADMIN_ID: '{{ jenkins_username }}'
+          JENKINS_ADMIN_PASSWORD: "{{ jenkins_admin_password }}"
+
+    - name: Ensure Jenkins is running
+      uri:
+        url: http://localhost:8080
+        status_code: 200
+      register: jenkins_status
+      until: jenkins_status.status == 200
+      retries: 10
+      delay: 15
+
+    - name: Setup Kubernetes Cluster with Kubespray
+      hosts: k8s-cluster
+      tasks:
+        - name: Check deployment
+          debug:
+            msg: "Kubernetes cluster setup can be done here using Kubespray playbooks."
+    
