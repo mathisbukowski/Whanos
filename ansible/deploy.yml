@@ -5,37 +5,9 @@
   become: yes
 
   vars:
-    docker_registry_port: : "{{ lookup('env', 'DOCKER_REGISTRY_PORT') | default('5000', true) }}"
-    jenkins_admin_password: "{{ lookup('env', 'JENKINS_ADMIN_PASSWORD') }}"
-    jenkins_agent_port: "{{ lookup('env', 'JENKINS_AGENT_PORT') | default('50000', true) }}"
-    jenkins_username: "{{ lookup('env', 'JENKINS_USERNAME') | default('admin', true) }}"
-    jenkins_client_port: "{{ lookup('env', 'JENKINS_CLIENT_PORT') | default('8080', true) }}"
+    docker_registry_port: "{{ lookup('env', 'DOCKER_REGISTRY_PORT') | default('5000', true) }}"
 
   tasks:
-    - name: Update and upgrade apt packages
-      apt:
-        update_cache: yes
-        upgrade: dist
-        cache_valid_time: 3600
-      
-    - name: Install required packages
-      apt:
-        name:
-          - apt-transport-https
-          - ca-certificates
-          - curl
-          - gnupg
-          - lsb-release
-          - python3-pip
-        state: present
-
-    - name: Add Docker's official GPG key
-      apt_key:
-        url: https://download.docker.com/linux/ubuntu/gpg
-        state: present
-      when: ansible_facts['os_family'] == 'Debian'
-      register: docker_gpg_key
-      changed_when: docker_gpg_key.changed
 
     - name: Set up the Docker repository
       apt_repository:
