@@ -1,0 +1,11 @@
+---
+
+docker_registry_port: "{{ lookup('env', 'DOCKER_REGISTRY_PORT') | default('5000', true) }}"
+
+registry_data_dir: /opt/docker-registry/data
+
+registry_container_name: docker-registry
+
+registry_container_image: registry:2
+
+registry_restart_policy: always

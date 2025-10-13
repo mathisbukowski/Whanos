@@ -1,0 +1,29 @@
+---
+
+- name: Create registry data directory
+  file:
+    path: "{{ registry_data_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Run Docker registry container
+  community.docker.docker_container:
+    name: "{{ registry_container_name }}"
+    image: "{{ registry_image }}"
+    state: started
+    restart_policy: "{{ registry_restart_policy }}"
+    published_ports:
+      - "{{ docker_registry_port }}:5000"
+    volumes:
+      - "{{ registry_data_dir }}:/var/lib/registry"
+
+- name: Wait for registry to be available
+  uri:
+    url: "http://localhost:{{ docker_registry_port }}/v2/"
+    status_code: 200
+  register: registry_status
+  retries: 5
+  delay: 5
+  until: registry_status.status == 200
