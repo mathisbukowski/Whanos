@@ -1,0 +1,96 @@
+---
+- name: Install Java
+  apt:
+    name: "{{ java_package }}"
+    state: present
+    update_cache: yes
+
+- name: Add Jenkins GPG key
+  apt_key:
+    url: https://pkg.jenkins.io/debian-stable/jenkins.io-2023.key
+    state: present
+
+- name: Add Jenkins repository
+  apt_repository:
+    repo: "deb https://pkg.jenkins.io/debian-stable binary/"
+    state: present
+    filename: jenkins
+    update_cache: yes
+
+- name: Install Jenkins
+  apt:
+    name: jenkins
+    state: present
+
+- name: Add jenkins user to docker group
+  user:
+    name: jenkins
+    groups: docker
+    append: yes
+  notify: restart jenkins
+
+- name: Configure Jenkins port
+  lineinfile:
+    path: /etc/default/jenkins
+    regexp: '^HTTP_PORT='
+    line: "HTTP_PORT={{ jenkins_client_port }}"
+  notify: restart jenkins
+  when: jenkins_client_port != "8080"
+
+- name: Ensure Jenkins service is started and enabled
+  systemd:
+    name: jenkins
+    state: started
+    enabled: yes
+
+- name: Wait for Jenkins to be available
+  uri:
+    url: "http://localhost:{{ jenkins_client_port }}"
+    status_code: 200,403
+  register: jenkins_status
+  retries: 30
+  delay: 10
+  until: jenkins_status.status in [200, 403]
+
+- name: Check if initial admin password exists
+  stat:
+    path: "{{ jenkins_home }}/secrets/initialAdminPassword"
+  register: initial_password_file
+
+- name: Get Jenkins initial admin password
+  slurp:
+    src: "{{ jenkins_home }}/secrets/initialAdminPassword"
+  register: jenkins_initial_password
+  when: initial_password_file.stat.exists
+
+- name: Skip initial setup wizard
+  lineinfile:
+    path: "{{ jenkins_home }}/config.xml"
+    regexp: '<installStateName>'
+    line: '  <installStateName>RUNNING</installStateName>'
+    insertafter: '<useSecurity>true</useSecurity>'
+  notify: restart jenkins
+  when: initial_password_file.stat.exists
+
+- name: Copy Whanos Dockerfiles to Jenkins server
+  copy:
+    src: "{{ playbook_dir }}/../images/"
+    dest: "{{ jenkins_home }}/whanos-images/"
+    owner: jenkins
+    group: jenkins
+    mode: '0755'
+
+- name: Install Jenkins plugins
+  include_tasks: install_plugins.yml
+
+- name: Create Jenkins folders
+  include_tasks: create_folders.yml
+
+- name: Create base images build jobs
+  include_tasks: create_base_image_jobs.yml
+
+- name: Create "Build all base images" job
+  include_tasks: create_build_all_job.yml
+
+- name: Create link-project job
+  include_tasks: create_link_project_job.yml
