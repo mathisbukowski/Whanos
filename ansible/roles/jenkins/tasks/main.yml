@@ -52,26 +52,6 @@
   delay: 10
   until: jenkins_status.status in [200, 403]
 
-- name: Check if initial admin password exists
-  stat:
-    path: "{{ jenkins_home }}/secrets/initialAdminPassword"
-  register: initial_password_file
-
-- name: Get Jenkins initial admin password
-  slurp:
-    src: "{{ jenkins_home }}/secrets/initialAdminPassword"
-  register: jenkins_initial_password
-  when: initial_password_file.stat.exists
-
-- name: Skip initial setup wizard
-  lineinfile:
-    path: "{{ jenkins_home }}/config.xml"
-    regexp: '<installStateName>'
-    line: '  <installStateName>RUNNING</installStateName>'
-    insertafter: '<useSecurity>true</useSecurity>'
-  notify: restart jenkins
-  when: initial_password_file.stat.exists
-
 - name: Copy Whanos Dockerfiles to Jenkins server
   copy:
     src: "{{ playbook_dir }}/../images/"
@@ -80,17 +60,34 @@
     group: jenkins
     mode: '0755'
 
-- name: Install Jenkins plugins
+- name: Install Jenkins plugins (including Configuration as Code)
   include_tasks: install_plugins.yml
 
-- name: Create Jenkins folders
-  include_tasks: create_folders.yml
+- name: Configure Jenkins using Configuration as Code (CasC)
+  include_tasks: configure_casc.yml
 
-- name: Create base images build jobs
-  include_tasks: create_base_image_jobs.yml
+- name: Wait for Jenkins to restart and apply CasC configuration
+  uri:
+    url: "http://localhost:{{ jenkins_client_port }}/api/json"
+    method: GET
+    status_code: 200
+    user: "{{ jenkins_username }}"
+    password: "{{ jenkins_admin_password }}"
+  register: jenkins_casc_ready
+  retries: 30
+  delay: 10
+  until: jenkins_casc_ready.status == 200
 
-- name: Create "Build all base images" job
-  include_tasks: create_build_all_job.yml
+- name: Verify CasC configuration applied
+  uri:
+    url: "http://localhost:{{ jenkins_client_port }}/configuration-as-code/"
+    method: GET
+    status_code: 200
+    user: "{{ jenkins_username }}"
+    password: "{{ jenkins_admin_password }}"
+  register: casc_status
+  failed_when: false
 
-- name: Create link-project job
-  include_tasks: create_link_project_job.yml
+- name: Display CasC configuration status
+  debug:
+    msg: "Jenkins Configuration as Code is {{ 'active' if casc_status.status == 200 else 'not accessible' }}"

@@ -1,85 +1,21 @@
 ---
 
-- name: Deploy whanos configuration
+- name: Deploy Whanos platform (Docker, Registry, Jenkins)
   hosts: whanos-server
   become: yes
-
+  roles:
+    - role: docker
+    - role: docker-registry
+    - role: jenkins
   vars:
     docker_registry_port: "{{ lookup('env', 'DOCKER_REGISTRY_PORT') | default('5000', true) }}"
 
+- name: Setup Kubernetes cluster
+  hosts: k8s-cluster
+  become: yes
+  gather_facts: false
   tasks:
-
-    - name: Set up the Docker repository
-      apt_repository:
-        repo: deb [arch=amd64] https://download.docker.com/linux/ubuntu
-        state: present
-        filename: docker
-        codename: "{{ ansible_facts['distribution_release'] }}"
-      when: ansible_facts['os_family'] == 'Debian'
-      register: docker_repo
-      changed_when: docker_repo.changed
-    
-    - name: Install Docker Engine
-      apt:
-        name:
-          - docker-ce
-          - containerd.io
-        state: present
-      when: ansible_facts['os_family'] == 'Debian'
-      register: docker_install
-      changed_when: docker_install.changed
-
-    - name: Start and enable Docker service
-      systemd:
-        name: docker
-        state: started
-        enabled: yes
-      
-    - name: Init Docker registery
-      docker_container:
-        name: registry
-        image: registry:2
-        state: started
-        restart_policy: always
-        ports:
-          - "{{ docker_registry_port }}:5000"
-        volumes:
-          - /opt/registry/data:/var/lib/registry
-        
-    - name: Jenkins Setup
-      file:
-        path: /var/jenkins_home
-        state: directory
-        mode: '0755'
-
-    - name: Run Jenkins container
-      docker_container:
-        name: jenkins
-        image: jenkins/jenkins:lts
-        state: started
-        restart_policy: always
-        ports:
-          - "{{ jenkins_client_port }}:8080"
-          - "{{ jenkins_agent_port }}:50000"
-        volumes:
-          - /var/jenkins_home:/var/jenkins_home
-        env:
-          JENKINS_ADMIN_ID: '{{ jenkins_username }}'
-          JENKINS_ADMIN_PASSWORD: "{{ jenkins_admin_password }}"
-
-    - name: Ensure Jenkins is running
-      uri:
-        url: http://localhost:8080
-        status_code: 200
-      register: jenkins_status
-      until: jenkins_status.status == 200
-      retries: 10
-      delay: 15
-
-    - name: Setup Kubernetes Cluster with Kubespray
-      hosts: k8s-cluster
-      tasks:
-        - name: Check deployment
-          debug:
-            msg: "Kubernetes cluster setup can be done here using Kubespray playbooks."
+    - name: Kubernetes cluster setup placeholder
+      debug:
+        msg: "Kubernetes cluster setup can be done here using Kubespray or a dedicated role."
     

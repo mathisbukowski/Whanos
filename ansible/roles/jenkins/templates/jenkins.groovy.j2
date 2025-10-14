@@ -1,0 +1,123 @@
+
+folder('Whanos') {
+    displayName('Whanos')
+    description('Whanos DevOps Platform - Main folder')
+}
+folder('Whanos/Images') {
+    displayName('Images')
+    description('Docker images build jobs')
+}
+folder('Whanos/Projects') {
+    displayName('Projects')
+    description('Linked project builds')
+}
+folder('Whanos/Utilities') {
+    displayName('Utilities')
+    description('System utility jobs')
+}
+
+def languages = [{% for lang in supported_languages %}'{{ lang }}'{% if not loop.last %}, {% endif %}{% endfor %}]
+
+job('Whanos/Images/build-all-images') {
+    displayName('Build All Base Images')
+    description('Build all Whanos base and standalone images')
+
+    steps {
+        shell('''#!/bin/bash
+set -e
+echo "Building all Whanos images..."
+
+LANGUAGES=(${languages.join(' ')})
+REGISTRY="${DOCKER_REGISTRY_HOST:-localhost}:${DOCKER_REGISTRY_PORT:-5000}"
+
+for LANG in "${LANGUAGES[@]}"; do
+  echo "Building $LANG images..."
+  docker build -t whanos-$LANG-base:latest -f ${WHANOS_HOME}/$LANG/Dockerfile.base ${WHANOS_HOME}/$LANG/
+  docker tag whanos-$LANG-base:latest $REGISTRY/whanos-$LANG-base:latest
+  docker push $REGISTRY/whanos-$LANG-base:latest
+
+  docker build -t whanos-$LANG-standalone:latest -f ${WHANOS_HOME}/$LANG/Dockerfile.standalone ${WHANOS_HOME}/$LANG/
+  docker tag whanos-$LANG-standalone:latest $REGISTRY/whanos-$LANG-standalone:latest
+  docker push $REGISTRY/whanos-$LANG-standalone:latest
+done
+
+echo "All images built successfully!"
+        ''')
+    }
+
+    triggers {
+        cron('H 2 * * *') // Daily at 2 AM
+    }
+}
+
+languages.each { lang ->
+    job("Whanos/Images/build-${lang}-base") {
+        displayName("Build ${lang.capitalize()} Base Image")
+        description("Build ${lang} base image for Whanos platform")
+
+        steps {
+            shell("""#!/bin/bash
+set -e
+REGISTRY=\"\${DOCKER_REGISTRY_HOST}:\${DOCKER_REGISTRY_PORT}\"
+docker build -t whanos-${lang}-base:latest -f \${WHANOS_HOME}/${lang}/Dockerfile.base \${WHANOS_HOME}/${lang}/
+docker tag whanos-${lang}-base:latest \$REGISTRY/whanos-${lang}-base:latest
+docker push \$REGISTRY/whanos-${lang}-base:latest
+            """)
+        }
+    }
+
+    job("Whanos/Images/build-${lang}-standalone") {
+        displayName("Build ${lang.capitalize()} Standalone Image")
+        description("Build ${lang} standalone image for Whanos platform")
+
+        steps {
+            shell("""#!/bin/bash
+set -e
+REGISTRY=\"\${DOCKER_REGISTRY_HOST}:\${DOCKER_REGISTRY_PORT}\"
+docker build -t whanos-${lang}-standalone:latest -f \${WHANOS_HOME}/${lang}/Dockerfile.standalone \${WHANOS_HOME}/${lang}/
+docker tag whanos-${lang}-standalone:latest \$REGISTRY/whanos-${lang}-standalone:latest
+docker push \$REGISTRY/whanos-${lang}-standalone:latest
+            """)
+        }
+    }
+}
+
+job('Whanos/link-project') {
+    displayName('Link Project')
+    description('Link a Git repository to Whanos for automatic CI/CD')
+
+    parameters {
+        stringParam('REPO_URL', '', 'Git repository URL to link')
+        stringParam('PROJECT_NAME', '', 'Project name (will be used as job name)')
+        choiceParam('LANGUAGE', languages, 'Programming language of the project')
+    }
+
+    steps {
+        dsl {
+            text('''
+pipelineJob("Whanos/Projects/${PROJECT_NAME}") {
+  displayName("${PROJECT_NAME}")
+  description("Whanos project: ${PROJECT_NAME} (${LANGUAGE})")
+  properties {
+    pipelineTriggers {
+      triggers { scm('H/5 * * * *') }
+    }
+  }
+  definition {
+    cpsScm {
+      scm {
+        git {
+          remote { url("${REPO_URL}") }
+          branches('main', 'master')
+        }
+      }
+      scriptPath('Jenkinsfile')
+      lightweight(true)
+    }
+  }
+}
+            ''')
+            removeAction('DELETE')
+        }
+    }
+}

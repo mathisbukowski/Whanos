@@ -11,7 +11,7 @@
 - name: Run Docker registry container
   community.docker.docker_container:
     name: "{{ registry_container_name }}"
-    image: "{{ registry_image }}"
+    image: "{{ registry_container_image }}"
     state: started
     restart_policy: "{{ registry_restart_policy }}"
     published_ports:

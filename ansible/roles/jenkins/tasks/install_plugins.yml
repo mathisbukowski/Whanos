@@ -1,0 +1,52 @@
+---
+
+- name: Install Jenkins CLI
+  get_url:
+    url: "http://localhost:{{ jenkins_client_port }}/jnlpJars/jenkins-cli.jar"
+    dest: "{{ jenkins_home }}/jenkins-cli.jar"
+    owner: jenkins
+    group: jenkins
+    mode: '0644'
+  retries: 5
+  delay: 10
+
+- name: Wait for Jenkins to be fully ready
+  uri:
+    url: "http://localhost:{{ jenkins_client_port }}/api/json"
+    method: GET
+    status_code: 200
+  register: jenkins_api_status
+  retries: 30
+  delay: 10
+  until: jenkins_api_status.status == 200
+
+- name: Install Jenkins plugins
+  jenkins_plugin:
+    name: "{{ item }}"
+    url_username: "{{ jenkins_username }}"
+    url_password: "{{ jenkins_admin_password }}"
+    url: "http://localhost:{{ jenkins_client_port }}"
+    state: present
+    with_dependencies: yes
+  loop: "{{ jenkins_plugins }}"
+  notify: restart jenkins
+
+- name: Wait for plugins to be installed
+  pause:
+    seconds: 30
+
+- name: Restart Jenkins after plugin installation
+  systemd:
+    name: jenkins
+    state: restarted
+
+- name: Wait for Jenkins to restart
+  uri:
+    url: "http://localhost:{{ jenkins_client_port }}/api/json"
+    method: GET
+    status_code: 200
+  register: jenkins_restart_status
+  retries: 30
+  delay: 10
+  until: jenkins_restart_status.status == 200
+  
