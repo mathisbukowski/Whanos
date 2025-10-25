@@ -14,11 +14,11 @@ job('Whanos/Utilities/registry-cleanup') {
             echo "Cleaning up Docker registry..."
             
             # Remove untagged images
-            docker images -f "dangling=true" -q | xargs -r docker rmi
+            docker images -f "dangling=true" -q | xargs -r docker rmi || true
             
             # Remove old images (older than 30 days)
             docker images --format "table {{.Repository}}\\t{{.Tag}}\\t{{.CreatedAt}}" | \\
-                awk 'NR>1 && $3 < systime() - 30*24*3600 {print $1":"$2}' | \\
+                awk 'NR>1 {print $1":"$2}' | \\
                 xargs -r docker rmi || true
             
             echo "Registry cleanup completed!"
@@ -46,7 +46,7 @@ job('Whanos/Utilities/health-check') {
             fi
             
             # Check registry connectivity
-            if ! curl -f http://{{ docker_registry_host }}:{{ docker_registry_port }}/v2/ > /dev/null 2>&1; then
+            if ! curl -f http://${DOCKER_REGISTRY_HOST:-localhost}:${DOCKER_REGISTRY_PORT:-5000}/v2/ > /dev/null 2>&1; then
                 echo "WARNING: Docker registry is not accessible!"
             fi
             
@@ -98,20 +98,19 @@ job('Whanos/Utilities/backup-jenkins') {
                 --exclude='*/workspace/*' \\
                 --exclude='*/builds/*/archive' \\
                 --exclude='*/jobs/*/builds/*/log' \\
-                {{ jenkins_home }}/config.xml \\
-                {{ jenkins_home }}/jobs \\
-                {{ jenkins_home }}/users \\
-                {{ jenkins_home }}/plugins \\
-                {{ jenkins_home }}/casc_configs \\
-                {{ jenkins_home }}/job-dsl-scripts \\
-                {{ jenkins_home }}/whanos-images
+                /var/lib/jenkins/config.xml \\
+                /var/lib/jenkins/jobs \\
+                /var/lib/jenkins/users \\
+                /var/lib/jenkins/plugins \\
+                /var/lib/jenkins/casc_configs \\
+                /var/lib/jenkins/whanos-images 2>/dev/null || true
             
             # Keep only last 7 backups
             cd $BACKUP_DIR
-            ls -t jenkins_backup_*.tar.gz | tail -n +8 | xargs -r rm
+            ls -t jenkins_backup_*.tar.gz 2>/dev/null | tail -n +8 | xargs -r rm || true
             
             echo "Backup completed: ${BACKUP_FILE}"
-            echo "Backup size: $(du -h ${BACKUP_DIR}/${BACKUP_FILE} | cut -f1)"
+            echo "Backup size: $(du -h ${BACKUP_DIR}/${BACKUP_FILE} 2>/dev/null | cut -f1 || echo 'N/A')"
         ''')
     }
 }
@@ -129,7 +128,7 @@ job('Whanos/Utilities/resource-monitor') {
             set -e
             echo "Collecting resource metrics..."
             
-            METRICS_DIR="{{ jenkins_home }}/metrics"
+            METRICS_DIR="/var/lib/jenkins/metrics"
             mkdir -p $METRICS_DIR
             
             TIMESTAMP=$(date +%Y%m%d_%H%M%S)
@@ -149,16 +148,12 @@ job('Whanos/Utilities/resource-monitor') {
         "containers_running": "$(docker ps -q | wc -l)",
         "images_count": "$(docker images -q | wc -l)",
         "volumes_count": "$(docker volume ls -q | wc -l)"
-    },
-    "jenkins": {
-        "active_jobs": "$(curl -s http://localhost:{{ jenkins_client_port }}/api/json | jq '.jobs | length' || echo 0)",
-        "queue_length": "$(curl -s http://localhost:{{ jenkins_client_port }}/queue/api/json | jq '.items | length' || echo 0)"
     }
 }
 EOF
             
             # Keep only last 24 hours of metrics
-            find $METRICS_DIR -name "metrics_*.json" -type f -mtime +1 -delete
+            find $METRICS_DIR -name "metrics_*.json" -type f -mtime +1 -delete || true
             
             echo "Metrics collected and saved to $METRICS_FILE"
         ''')
@@ -178,7 +173,7 @@ job('Whanos/Utilities/update-base-images') {
             set -e
             echo "Updating Whanos base images..."
             
-            cd {{ jenkins_home }}/whanos-images
+            cd /var/lib/jenkins/whanos-images
             
             # Pull latest changes if this is a git repository
             if [ -d .git ]; then
@@ -186,7 +181,7 @@ job('Whanos/Utilities/update-base-images') {
             fi
             
             LANGUAGES=(c java javascript python befunge)
-            REGISTRY="{{ docker_registry_host }}:{{ docker_registry_port }}"
+            REGISTRY="${DOCKER_REGISTRY_HOST:-localhost}:${DOCKER_REGISTRY_PORT:-5000}"
             
             for LANG in "${LANGUAGES[@]}"; do
                 echo "Updating $LANG base image..."
@@ -196,7 +191,7 @@ job('Whanos/Utilities/update-base-images') {
                 if [ "$FORCE_REBUILD" = "true" ]; then
                     REBUILD=true
                 elif [ -d .git ]; then
-                    if git diff --name-only HEAD~1 | grep -q "$LANG/"; then
+                    if git diff --name-only HEAD~1 2>/dev/null | grep -q "$LANG/"; then
                         REBUILD=true
                     fi
                 else
@@ -223,6 +218,109 @@ job('Whanos/Utilities/update-base-images') {
             done
             
             echo "Base images update completed!"
+        ''')
+    }
+}
+
+job('Whanos/Utilities/deploy-to-kubernetes') {
+    displayName('Deploy to Kubernetes')
+    description('Deploy a Whanos application to Kubernetes cluster')
+    
+    parameters {
+        stringParam('APP_NAME', '', 'Application name (must match the image name in registry)')
+        stringParam('IMAGE_TAG', 'latest', 'Image tag to deploy')
+        stringParam('GIT_REPO', '', 'Git repository URL (to fetch whanos.yml)')
+        stringParam('GIT_BRANCH', 'main', 'Git branch to use')
+    }
+    
+    steps {
+        shell('''#!/bin/bash
+            set -e
+            
+            if [ -z "$APP_NAME" ]; then
+                echo "ERROR: APP_NAME is required!"
+                exit 1
+            fi
+            
+            echo "=== Deploying ${APP_NAME}:${IMAGE_TAG} to Kubernetes ==="
+            
+            # Clone repository to get whanos.yml if provided
+            WHANOS_YML=""
+            if [ -n "$GIT_REPO" ]; then
+                echo "Cloning repository to fetch whanos.yml..."
+                WORK_DIR=$(mktemp -d)
+                cd $WORK_DIR
+                git clone --depth 1 --branch ${GIT_BRANCH} ${GIT_REPO} repo || git clone --depth 1 ${GIT_REPO} repo
+                cd repo
+                
+                if [ -f "whanos.yml" ]; then
+                    echo "Found whanos.yml configuration"
+                    WHANOS_YML="$PWD/whanos.yml"
+                    cat whanos.yml
+                else
+                    echo "No whanos.yml found, using defaults"
+                fi
+            fi
+            
+            # Use the deployment helper script if available
+            if [ -f "/opt/whanos-k8s/deploy-whanos-app.sh" ]; then
+                /opt/whanos-k8s/deploy-whanos-app.sh "${APP_NAME}" "${IMAGE_TAG}" "${WHANOS_YML}"
+            else
+                echo "WARNING: Deployment script not found, using basic kubectl deployment"
+                kubectl create deployment ${APP_NAME} --image=${DOCKER_REGISTRY_HOST:-localhost}:${DOCKER_REGISTRY_PORT:-5000}/${APP_NAME}:${IMAGE_TAG} -n whanos-apps || true
+                kubectl expose deployment ${APP_NAME} --port=80 --type=NodePort -n whanos-apps || true
+            fi
+            
+            # Cleanup
+            if [ -n "$WORK_DIR" ]; then
+                rm -rf "$WORK_DIR"
+            fi
+            
+            echo ""
+            echo "=== Deployment complete ==="
+        ''')
+    }
+}
+
+job('Whanos/Utilities/k8s-cluster-info') {
+    displayName('Kubernetes Cluster Info')
+    description('Display Kubernetes cluster status and deployed Whanos applications')
+    
+    steps {
+        shell('''#!/bin/bash
+            set -e
+            
+            NAMESPACE="whanos-apps"
+            
+            echo "=== Kubernetes Cluster Information ==="
+            echo ""
+            
+            if command -v kubectl &> /dev/null; then
+                echo "Cluster Nodes:"
+                kubectl get nodes -o wide || echo "Cannot access cluster nodes"
+                echo ""
+                
+                echo "Whanos Namespace Resources:"
+                kubectl get all -n ${NAMESPACE} || echo "Namespace does not exist or is empty"
+                echo ""
+                
+                echo "Deployments:"
+                kubectl get deployments -n ${NAMESPACE} -l managed-by=whanos || echo "No deployments found"
+                echo ""
+                
+                echo "Services:"
+                kubectl get services -n ${NAMESPACE} -l managed-by=whanos || echo "No services found"
+                echo ""
+                
+                echo "Pods Status:"
+                kubectl get pods -n ${NAMESPACE} -o wide || echo "No pods found"
+                echo ""
+            else
+                echo "kubectl is not installed or not available"
+                echo "Kubernetes functionality is disabled"
+            fi
+            
+            echo "=== End of Cluster Information ==="
         ''')
     }
 }

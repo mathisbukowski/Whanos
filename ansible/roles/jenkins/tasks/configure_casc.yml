@@ -9,8 +9,8 @@
     mode: '0755'
 
 - name: Deploy Jenkins Configuration as Code
-  template:
-    src: jenkins.yaml.j2
+  copy:
+    src: "{{ playbook_dir }}/../jenkins/templates/jenkins.yaml"
     dest: "{{ jenkins_home }}/casc_configs/jenkins.yaml"
     owner: jenkins
     group: jenkins
@@ -58,9 +58,9 @@
     group: jenkins
     mode: '0755'
 
-- name: Deploy Whanos templates
-  template:
-    src: "{{ item }}.j2"
+- name: Deploy Whanos Job DSL scripts
+  copy:
+    src: "{{ playbook_dir }}/../jenkins/templates/{{ item }}"
     dest: "{{ jenkins_home }}/whanos-templates/{{ item }}"
     owner: jenkins
     group: jenkins

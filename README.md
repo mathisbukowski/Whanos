@@ -1,1 +1,0 @@
-# Whanos Project

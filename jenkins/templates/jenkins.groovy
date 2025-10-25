@@ -16,7 +16,7 @@ folder('Whanos/Utilities') {
     description('System utility jobs')
 }
 
-def languages = [{% for lang in supported_languages %}'{{ lang }}'{% if not loop.last %}, {% endif %}{% endfor %}]
+def languages = ['c', 'java', 'javascript', 'python', 'befunge']
 
 job('Whanos/Images/build-all-images') {
     displayName('Build All Base Images')
@@ -27,8 +27,9 @@ job('Whanos/Images/build-all-images') {
 set -e
 echo "Building all Whanos images..."
 
-LANGUAGES=(${languages.join(' ')})
+LANGUAGES=(c java javascript python befunge)
 REGISTRY="${DOCKER_REGISTRY_HOST:-localhost}:${DOCKER_REGISTRY_PORT:-5000}"
+WHANOS_HOME="/var/lib/jenkins/whanos-images"
 
 for LANG in "${LANGUAGES[@]}"; do
   echo "Building $LANG images..."
@@ -58,7 +59,8 @@ languages.each { lang ->
         steps {
             shell("""#!/bin/bash
 set -e
-REGISTRY=\"\${DOCKER_REGISTRY_HOST}:\${DOCKER_REGISTRY_PORT}\"
+REGISTRY="\${DOCKER_REGISTRY_HOST:-localhost}:\${DOCKER_REGISTRY_PORT:-5000}"
+WHANOS_HOME="/var/lib/jenkins/whanos-images"
 docker build -t whanos-${lang}-base:latest -f \${WHANOS_HOME}/${lang}/Dockerfile.base \${WHANOS_HOME}/${lang}/
 docker tag whanos-${lang}-base:latest \$REGISTRY/whanos-${lang}-base:latest
 docker push \$REGISTRY/whanos-${lang}-base:latest
@@ -73,7 +75,8 @@ docker push \$REGISTRY/whanos-${lang}-base:latest
         steps {
             shell("""#!/bin/bash
 set -e
-REGISTRY=\"\${DOCKER_REGISTRY_HOST}:\${DOCKER_REGISTRY_PORT}\"
+REGISTRY="\${DOCKER_REGISTRY_HOST:-localhost}:\${DOCKER_REGISTRY_PORT:-5000}"
+WHANOS_HOME="/var/lib/jenkins/whanos-images"
 docker build -t whanos-${lang}-standalone:latest -f \${WHANOS_HOME}/${lang}/Dockerfile.standalone \${WHANOS_HOME}/${lang}/
 docker tag whanos-${lang}-standalone:latest \$REGISTRY/whanos-${lang}-standalone:latest
 docker push \$REGISTRY/whanos-${lang}-standalone:latest
@@ -90,29 +93,96 @@ job('Whanos/link-project') {
         stringParam('REPO_URL', '', 'Git repository URL to link')
         stringParam('PROJECT_NAME', '', 'Project name (will be used as job name)')
         choiceParam('LANGUAGE', languages, 'Programming language of the project')
+        booleanParam('ENABLE_K8S_DEPLOY', false, 'Enable automatic Kubernetes deployment (requires whanos.yml)')
     }
 
     steps {
         dsl {
             text('''
-pipelineJob("Whanos/Projects/${PROJECT_NAME}") {
-  displayName("${PROJECT_NAME}")
-  description("Whanos project: ${PROJECT_NAME} (${LANGUAGE})")
+def projectName = "${PROJECT_NAME}"
+def repoUrl = "${REPO_URL}"
+def language = "${LANGUAGE}"
+def enableK8s = ${ENABLE_K8S_DEPLOY}
+
+pipelineJob("Whanos/Projects/${projectName}") {
+  displayName("${projectName}")
+  description("Whanos project: ${projectName} (${language})")
+  
   properties {
     pipelineTriggers {
       triggers { scm('H/5 * * * *') }
     }
   }
+  
   definition {
-    cpsScm {
-      scm {
-        git {
-          remote { url("${REPO_URL}") }
-          branches('main', 'master')
+    cps {
+      script("""
+        pipeline {
+          agent any
+          
+          environment {
+            REGISTRY = "${DOCKER_REGISTRY_HOST:-localhost}:${DOCKER_REGISTRY_PORT:-5000}"
+            IMAGE_NAME = '${projectName}'
+            IMAGE_TAG = 'latest'
+          }
+          
+          stages {
+            stage('Checkout') {
+              steps {
+                git url: '${repoUrl}', branch: 'main'
+              }
+            }
+            
+            stage('Build Docker Image') {
+              steps {
+                script {
+                  echo 'Building Docker image...'
+                  sh '''
+                    docker build -t \\${IMAGE_NAME}:\\${IMAGE_TAG} .
+                    docker tag \\${IMAGE_NAME}:\\${IMAGE_TAG} \\${REGISTRY}/\\${IMAGE_NAME}:\\${IMAGE_TAG}
+                  '''
+                }
+              }
+            }
+            
+            stage('Push to Registry') {
+              steps {
+                script {
+                  echo 'Pushing image to registry...'
+                  sh 'docker push \\${REGISTRY}/\\${IMAGE_NAME}:\\${IMAGE_TAG}'
+                }
+              }
+            }
+            
+            stage('Deploy to Kubernetes') {
+              when {
+                expression { ${enableK8s} && fileExists('whanos.yml') }
+              }
+              steps {
+                script {
+                  echo 'Deploying to Kubernetes...'
+                  build job: 'Whanos/Utilities/deploy-to-kubernetes', parameters: [
+                    string(name: 'APP_NAME', value: env.IMAGE_NAME),
+                    string(name: 'IMAGE_TAG', value: env.IMAGE_TAG),
+                    string(name: 'GIT_REPO', value: '${repoUrl}'),
+                    string(name: 'GIT_BRANCH', value: 'main')
+                  ]
+                }
+              }
+            }
+          }
+          
+          post {
+            success {
+              echo 'Pipeline completed successfully!'
+            }
+            failure {
+              echo 'Pipeline failed!'
+            }
+          }
         }
-      }
-      scriptPath('Jenkinsfile')
-      lightweight(true)
+      """.stripIndent())
+      sandbox(true)
     }
   }
 }

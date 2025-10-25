@@ -9,13 +9,5 @@
     - role: jenkins
   vars:
     docker_registry_port: "{{ lookup('env', 'DOCKER_REGISTRY_PORT') | default('5000', true) }}"
-
-- name: Setup Kubernetes cluster
-  hosts: k8s-cluster
-  become: yes
-  gather_facts: false
-  tasks:
-    - name: Kubernetes cluster setup placeholder
-      debug:
-        msg: "Kubernetes cluster setup can be done here using Kubespray or a dedicated role."
+    docker_registry_host: "{{ lookup('env', 'DOCKER_REGISTRY_HOST') | default(ansible_host, true) }}"
     
