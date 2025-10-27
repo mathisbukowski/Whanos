@@ -1,0 +1,57 @@
+---
+
+- name: Build Whanos base images for all supported languages
+  block:
+    - name: Find all Dockerfile.base files
+      find:
+        paths: "{{ playbook_dir }}/../images"
+        patterns: "Dockerfile.base"
+        recurse: yes
+      register: base_dockerfiles
+      delegate_to: localhost
+
+    - name: Build and push base images
+      block:
+        - name: Extract language name from path
+          set_fact:
+            language_name: "{{ item.path | dirname | basename }}"
+
+        - name: Build base image
+          community.docker.docker_image:
+            name: "whanos-{{ language_name }}"
+            tag: latest
+            source: build
+            build:
+              path: "{{ item.path | dirname }}"
+              dockerfile: Dockerfile.base
+            state: present
+          register: build_result
+
+        - name: Tag image for registry
+          command: >
+            docker tag whanos-{{ language_name }}:latest 
+            {{ ansible_host | default('localhost') }}:{{ docker_registry_port }}/whanos-{{ language_name }}:latest
+          when: build_result is succeeded
+
+        - name: Login to registry
+          community.docker.docker_login:
+            registry_url: "{{ ansible_host | default('localhost') }}:{{ docker_registry_port }}"
+            username: "{{ registry_user }}"
+            password: "{{ registry_password }}"
+            reauthorize: yes
+
+        - name: Push image to registry
+          community.docker.docker_image:
+            name: "{{ ansible_host | default('localhost') }}:{{ docker_registry_port }}/whanos-{{ language_name }}"
+            tag: latest
+            push: yes
+            source: local
+          when: build_result is succeeded
+
+      loop: "{{ base_dockerfiles.files }}"
+      when: base_dockerfiles.files | length > 0
+
+- name: Display built images
+  debug:
+    msg: "Successfully built and pushed {{ base_dockerfiles.files | length }} base images to registry"
+  when: base_dockerfiles.files | length > 0

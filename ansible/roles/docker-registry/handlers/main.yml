@@ -1,0 +1,17 @@
+---
+
+- name: Restart registry container
+  community.docker.docker_container:
+    name: "{{ registry_container_name }}"
+    state: started
+    restart: yes
+
+- name: Restart registry UI container
+  community.docker.docker_container:
+    name: "{{ registry_ui_container_name }}"
+    state: started
+    restart: yes
+
+- name: Reload systemd
+  systemd:
+    daemon_reload: yes
