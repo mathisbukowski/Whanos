@@ -1,0 +1,16 @@
+---
+
+- name: restart jenkins
+  systemd:
+    name: jenkins
+    state: restarted
+
+- name: wait for jenkins
+  uri:
+    url: "http://localhost:{{ jenkins_client_port }}/api/json"
+    method: GET
+    status_code: 200
+  register: jenkins_restart_check
+  retries: 30
+  delay: 10
+  until: jenkins_restart_check.status == 200

@@ -1,0 +1,16 @@
+[Unit]
+Description=Whanos Docker Registry
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory={{ registry_base_dir }}
+ExecStart=/usr/bin/docker compose -f {{ registry_base_dir }}/docker-compose.yml up -d
+ExecStop=/usr/bin/docker compose -f {{ registry_base_dir }}/docker-compose.yml down
+ExecReload=/usr/bin/docker compose -f {{ registry_base_dir }}/docker-compose.yml restart
+TimeoutStartSec=0
+
+[Install]
+WantedBy=multi-user.target

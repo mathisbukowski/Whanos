@@ -1,0 +1,71 @@
+---
+
+- name: Create Jenkins CasC configuration directory
+  file:
+    path: "{{ jenkins_home }}/casc_configs"
+    state: directory
+    owner: jenkins
+    group: jenkins
+    mode: '0755'
+
+- name: Deploy Jenkins Configuration as Code
+  copy:
+    src: "{{ playbook_dir }}/../jenkins/templates/jenkins.yaml"
+    dest: "{{ jenkins_home }}/casc_configs/jenkins.yaml"
+    owner: jenkins
+    group: jenkins
+    mode: '0644'
+    backup: yes
+  notify: restart jenkins
+
+- name: Set CASC_JENKINS_CONFIG environment variable
+  lineinfile:
+    path: /etc/default/jenkins
+    regexp: '^CASC_JENKINS_CONFIG='
+    line: "CASC_JENKINS_CONFIG={{ jenkins_home }}/casc_configs"
+    create: yes
+  notify: restart jenkins
+
+- name: Set JENKINS_OPTS for CasC
+  lineinfile:
+    path: /etc/default/jenkins
+    regexp: '^JENKINS_OPTS='
+    line: 'JENKINS_OPTS="-Dcasc.jenkins.config={{ jenkins_home }}/casc_configs"'
+    create: yes
+  notify: restart jenkins
+
+- name: Ensure Docker registry host env var
+  lineinfile:
+    path: /etc/default/jenkins
+    regexp: '^DOCKER_REGISTRY_HOST='
+    line: 'DOCKER_REGISTRY_HOST={{ docker_registry_host }}'
+    create: yes
+  notify: restart jenkins
+
+- name: Ensure Docker registry port env var
+  lineinfile:
+    path: /etc/default/jenkins
+    regexp: '^DOCKER_REGISTRY_PORT='
+    line: 'DOCKER_REGISTRY_PORT={{ docker_registry_port }}'
+    create: yes
+  notify: restart jenkins
+
+- name: Create Whanos templates directory
+  file:
+    path: "{{ jenkins_home }}/whanos-templates"
+    state: directory
+    owner: jenkins
+    group: jenkins
+    mode: '0755'
+
+- name: Deploy Whanos Job DSL scripts
+  copy:
+    src: "{{ playbook_dir }}/../jenkins/templates/{{ item }}"
+    dest: "{{ jenkins_home }}/whanos-templates/{{ item }}"
+    owner: jenkins
+    group: jenkins
+    mode: '0644'
+  loop:
+    - jenkins.groovy
+    - whanos-utilities.groovy
+  notify: restart jenkins
