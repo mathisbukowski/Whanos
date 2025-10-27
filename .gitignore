@@ -80,3 +80,6 @@ test-reports/
 local.yml
 local.yaml
 config.local.*
+
+tmp.noports.yaml
+whanos.example.yml
