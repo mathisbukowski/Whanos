@@ -1,5 +1,4 @@
 ---
-# Optional tasks for systemd service creation
 
 - name: Create systemd service for registry
   template:
