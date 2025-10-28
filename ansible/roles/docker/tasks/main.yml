@@ -1,31 +1,54 @@
 ---
 
+- name: Check if Docker is already installed
+  command: docker --version
+  register: docker_check
+  failed_when: false
+  changed_when: false
+  check_mode: no
+
 - name: Update apt cache
   apt:
     update_cache: yes
     cache_valid_time: 3600
+  when: ansible_os_family == 'Debian'
+  changed_when: false
 
 - name: Install required packages
   apt:
-    name: "{{ docker_required_packages | default(['apt-transport-https','ca-certificates','curl','gnupg','lsb-release','python3-pip']) }}"
+    name: "{{ docker_required_packages }}"
     state: present
+  when: ansible_os_family == 'Debian'
+
+- name: Check if Docker GPG key exists
+  stat:
+    path: /usr/share/keyrings/docker-archive-keyring.gpg
+  register: docker_gpg_key
+  when: ansible_os_family == 'Debian'
 
 - name: Add Docker GPG key
-  apt_key:
-    url: https://download.docker.com/linux/ubuntu/gpg
-    state: present
+  shell: |
+    curl -fsSL https://download.docker.com/linux/ubuntu/gpg | gpg --dearmor -o /usr/share/keyrings/docker-archive-keyring.gpg
+  args:
+    creates: /usr/share/keyrings/docker-archive-keyring.gpg
+  when: 
+    - ansible_os_family == 'Debian'
+    - not docker_gpg_key.stat.exists
 
 - name: Add Docker repository
   apt_repository:
-    repo: "deb [arch=amd64] https://download.docker.com/linux/ubuntu {{ ansible_distribution_release }} stable"
+    repo: "deb [arch=amd64 signed-by=/usr/share/keyrings/docker-archive-keyring.gpg] https://download.docker.com/linux/ubuntu {{ ansible_distribution_release }} stable"
     state: present
     filename: docker
+  when: ansible_os_family == 'Debian'
 
 - name: Install Docker packages
   apt:
-    name: "{{ docker_packages | default(['docker-ce','docker-ce-cli','containerd.io','docker-buildx-plugin','docker-compose-plugin']) }}"
+    name: "{{ docker_packages }}"
     state: present
     update_cache: yes
+  when: ansible_os_family == 'Debian'
+  notify: restart docker
 
 - name: Install Python Docker SDK (Debian/Ubuntu)
   apt:
@@ -35,7 +58,7 @@
 
 - name: Install Python Docker packages (fallback for non-Debian)
   pip:
-    name: "{{ docker_python_packages | default(['docker']) }}"
+    name: "{{ docker_python_packages }}"
     state: present
   when: ansible_os_family != 'Debian'
 
@@ -44,9 +67,21 @@
     name: docker
     state: started
     enabled: yes
+  when: not ansible_check_mode
+
+- name: Check if user is already in docker group
+  command: groups {{ ansible_user }}
+  register: user_groups
+  changed_when: false
+  check_mode: no
 
 - name: Add ansible user to docker group
   user:
     name: "{{ ansible_user }}"
     groups: docker
     append: yes
+  when: "'docker' not in user_groups.stdout"
+
+- name: Reset ssh connection to allow user changes to take effect
+  meta: reset_connection
+  when: "'docker' not in user_groups.stdout"
