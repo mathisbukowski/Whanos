@@ -7,7 +7,7 @@
 
 - name: Install required packages
   apt:
-    name: "{{ docker_required_packages }}"
+    name: "{{ docker_required_packages | default(['apt-transport-https','ca-certificates','curl','gnupg','lsb-release','python3-pip']) }}"
     state: present
 
 - name: Add Docker GPG key
@@ -23,14 +23,21 @@
 
 - name: Install Docker packages
   apt:
-    name: "{{ docker_packages }}"
+    name: "{{ docker_packages | default(['docker-ce','docker-ce-cli','containerd.io','docker-buildx-plugin','docker-compose-plugin']) }}"
     state: present
     update_cache: yes
 
-- name: Install Python Docker packages
-  pip:
-    name: "{{ docker_python_packages }}"
+- name: Install Python Docker SDK (Debian/Ubuntu)
+  apt:
+    name: python3-docker
     state: present
+  when: ansible_os_family == 'Debian'
+
+- name: Install Python Docker packages (fallback for non-Debian)
+  pip:
+    name: "{{ docker_python_packages | default(['docker']) }}"
+    state: present
+  when: ansible_os_family != 'Debian'
 
 - name: Ensure Docker service is started and enabled
   systemd:

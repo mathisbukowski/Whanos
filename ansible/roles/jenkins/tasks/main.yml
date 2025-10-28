@@ -22,6 +22,26 @@
     name: jenkins
     state: present
 
+- name: Ensure supporting tools are installed (git, curl, python3-pip)
+  apt:
+    name:
+      - git
+      - curl
+      - python3-pip
+    state: present
+
+- name: Install PyYAML for deployment helper (Debian/Ubuntu)
+  apt:
+    name: python3-yaml
+    state: present
+  when: ansible_os_family == 'Debian'
+
+- name: Install PyYAML for deployment helper (RedHat/CentOS)
+  package:
+    name: python3-pyyaml
+    state: present
+  when: ansible_os_family == 'RedHat'
+
 - name: Add jenkins user to docker group
   user:
     name: jenkins
@@ -37,20 +57,54 @@
   notify: restart jenkins
   when: jenkins_client_port != "8080"
 
+- name: Disable Jenkins setup wizard
+  lineinfile:
+    path: /etc/default/jenkins
+    regexp: '^JAVA_ARGS='
+    line: 'JAVA_ARGS="-Djenkins.install.runSetupWizard=false"'
+    create: yes
+  notify: restart jenkins
+
+- name: Ensure Jenkins env vars for CasC
+  blockinfile:
+    path: /etc/default/jenkins
+    block: |
+      JENKINS_USERNAME={{ jenkins_username }}
+      JENKINS_ADMIN_PASSWORD={{ jenkins_admin_password }}
+      JENKINS_CLIENT_PORT={{ jenkins_client_port }}
+    create: yes
+  notify: restart jenkins
+
+- name: Create Jenkins init.groovy.d directory
+  file:
+    path: "{{ jenkins_home }}/init.groovy.d"
+    state: directory
+    owner: jenkins
+    group: jenkins
+    mode: '0755'
+
+- name: Deploy admin user bootstrap script
+  template:
+    src: 01-create-admin.groovy.j2
+    dest: "{{ jenkins_home }}/init.groovy.d/01-create-admin.groovy"
+    owner: jenkins
+    group: jenkins
+    mode: '0644'
+
 - name: Ensure Jenkins service is started and enabled
   systemd:
     name: jenkins
     state: started
     enabled: yes
 
-- name: Wait for Jenkins to be available
+- name: Wait for Jenkins HTTP endpoint (pre-auth states acceptable)
   uri:
     url: "http://localhost:{{ jenkins_client_port }}"
-    status_code: 200,403
+    status_code: [200, 401, 403]
   register: jenkins_status
   retries: 30
   delay: 10
-  until: jenkins_status.status in [200, 403]
+  until: jenkins_status.status in [200, 401, 403]
 
 - name: Copy Whanos Dockerfiles to Jenkins server
   copy:
@@ -59,6 +113,27 @@
     owner: jenkins
     group: jenkins
     mode: '0755'
+
+- name: Copy k8s manifests for deploy helper
+  copy:
+    src: "{{ playbook_dir }}/../k8s/"
+    dest: "{{ jenkins_home }}/whanos-templates/k8s/"
+    owner: jenkins
+    group: jenkins
+    mode: '0644'
+
+- name: Wait for Jenkins API (authenticated)
+  uri:
+    url: "http://localhost:{{ jenkins_client_port }}/api/json"
+    method: GET
+    status_code: 200
+    user: "{{ jenkins_username }}"
+    password: "{{ jenkins_admin_password }}"
+    force_basic_auth: yes
+  register: jenkins_auth_api
+  retries: 30
+  delay: 10
+  until: jenkins_auth_api.status == 200
 
 - name: Install Jenkins plugins (including Configuration as Code)
   include_tasks: install_plugins.yml

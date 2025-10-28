@@ -1,16 +1,14 @@
 ---
 
 - name: Restart registry container
-  community.docker.docker_container:
-    name: "{{ registry_container_name }}"
-    state: started
-    restart: yes
+  command: docker compose restart registry
+  args:
+    chdir: "{{ registry_base_dir }}"
 
 - name: Restart registry UI container
-  community.docker.docker_container:
-    name: "{{ registry_ui_container_name }}"
-    state: started
-    restart: yes
+  command: docker compose restart registry-ui
+  args:
+    chdir: "{{ registry_base_dir }}"
 
 - name: Reload systemd
   systemd:
