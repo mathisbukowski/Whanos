@@ -15,12 +15,16 @@ export SERVICE_TYPE=${SERVICE_TYPE:-NodePort}
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &> /dev/null && pwd)"
 
+K8S_DIR="$SCRIPT_DIR/k8s"
+if [[ ! -d "$K8S_DIR" ]]; then
+  K8S_DIR="$SCRIPT_DIR/../k8s"
+fi
+
 if kubectl get ns "$NAMESPACE" >/dev/null 2>&1; then
   echo "Namespace $NAMESPACE exists"
 else
-  kubectl apply -f "$SCRIPT_DIR/../k8s/namespace.yml"
+  kubectl apply -f "$K8S_DIR/namespace.yml"
 fi
-kubectl apply -f "$SCRIPT_DIR/../k8s/rbac.yml"
+kubectl apply -f "$K8S_DIR/rbac.yml"
 
 "$SCRIPT_DIR/deploy_from_whanos.py" --image "$IMAGE" --app "$APP" --namespace "$NAMESPACE" --whanos-yml "$WHANOS_YML" --apply
-
