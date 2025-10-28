@@ -1,0 +1,44 @@
+---
+# Jenkins default variables
+# Can be overridden by inventory vars or environment variables
+
+jenkins_username: "{{ lookup('env', 'JENKINS_USERNAME') | default('admin', true) }}"
+jenkins_admin_password: "{{ lookup('env', 'JENKINS_ADMIN_PASSWORD') | default('changeme', true) }}"
+jenkins_client_port: "{{ lookup('env', 'JENKINS_CLIENT_PORT') | default('8080', true) }}"
+
+docker_registry_host: "{{ lookup('env', 'DOCKER_REGISTRY_HOST') | default('localhost', true) }}"
+docker_registry_port: "{{ lookup('env', 'DOCKER_REGISTRY_PORT') | default('5000', true) }}"
+
+jenkins_home: /var/lib/jenkins
+java_package: openjdk-17-jdk
+
+jenkins_plugins:
+  - configuration-as-code
+  - git
+  - workflow-aggregator
+  - docker-workflow
+  - job-dsl
+  - cloudbees-folder
+  - credentials-binding
+  - kubernetes
+  - kubernetes-cli
+  - pipeline-stage-view
+  - build-timeout
+  - timestamper
+  - ws-cleanup
+  - ant
+  - gradle
+  - pipeline-github-lib
+  - ssh-slaves
+  - matrix-auth
+  - pam-auth
+  - ldap
+  - email-ext
+  - mailer
+
+supported_languages:
+  - c
+  - java
+  - javascript
+  - python
+  - befunge
