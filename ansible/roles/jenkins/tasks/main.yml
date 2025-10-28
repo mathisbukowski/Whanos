@@ -148,6 +148,7 @@
     status_code: 200
     user: "{{ jenkins_username }}"
     password: "{{ jenkins_admin_password }}"
+    force_basic_auth: yes
   register: jenkins_casc_ready
   retries: 30
   delay: 10
@@ -160,6 +161,7 @@
     status_code: 200
     user: "{{ jenkins_username }}"
     password: "{{ jenkins_admin_password }}"
+    force_basic_auth: yes
   register: casc_status
   failed_when: false
 
