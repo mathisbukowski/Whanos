@@ -29,8 +29,8 @@ credentials:
           - usernamePassword:
               scope: GLOBAL
               id: "docker-registry-credentials"
-              username: "admin"
-              password: "${DOCKER_REGISTRY_PASSWORD:-changeme}"
+              username: "${DOCKER_REGISTRY_USER:-whanos}"
+              password: "${DOCKER_REGISTRY_PASSWORD:-}"
               description: "Docker Registry Credentials"
 
 tool:

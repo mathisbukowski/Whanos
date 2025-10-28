@@ -1,26 +1,22 @@
-
-folder('Whanos') {
-    displayName('Whanos')
-    description('Whanos DevOps Platform - Main folder')
+folder('Whanos base images') {
+    displayName('Whanos base images')
+    description('Whanos base images build jobs')
 }
-folder('Whanos/Images') {
-    displayName('Whanos Base Images')
-    description('Docker images build jobs')
-}
-folder('Whanos/Projects') {
+folder('Projects') {
     displayName('Projects')
     description('Linked project builds')
 }
-folder('Whanos/Utilities') {
+
+folder('Utilities') {
     displayName('Utilities')
     description('System utility jobs')
 }
 
 def languages = ['c', 'java', 'javascript', 'python', 'befunge']
 
-job('Whanos/Images/build-all-images') {
-    displayName('Build All Base Images')
-    description('Build all Whanos base and standalone images')
+job('Whanos base images/Build all base images') {
+    displayName('Build all base images')
+    description('Build all Whanos base images and push to registry')
 
     steps {
         shell('''#!/bin/bash
@@ -31,11 +27,14 @@ LANGUAGES=(c java javascript python befunge)
 REGISTRY="${DOCKER_REGISTRY_HOST:-localhost}:${DOCKER_REGISTRY_PORT:-5000}"
 WHANOS_HOME="/var/lib/jenkins/whanos-images"
 
+docker login "$REGISTRY" -u "${DOCKER_REGISTRY_USER:-$JENKINS_USERNAME}" -p "${DOCKER_REGISTRY_PASSWORD:-$JENKINS_ADMIN_PASSWORD}" || true
+
 for LANG in "${LANGUAGES[@]}"; do
-  echo "Building $LANG images..."
-  docker build -t whanos-$LANG-base:latest -f ${WHANOS_HOME}/$LANG/Dockerfile.base ${WHANOS_HOME}/$LANG/
-  docker tag whanos-$LANG-base:latest $REGISTRY/whanos-$LANG-base:latest
-  docker push $REGISTRY/whanos-$LANG-base:latest
+  echo "Building $LANG base image..."
+  docker build -t whanos-$LANG:latest -f ${WHANOS_HOME}/$LANG/Dockerfile.base ${WHANOS_HOME}/$LANG/
+  docker tag whanos-$LANG:latest $REGISTRY/whanos-$LANG:latest
+  docker push $REGISTRY/whanos-$LANG:latest
+  echo "✓ $LANG base image pushed"
 
   docker build -t whanos-$LANG-standalone:latest -f ${WHANOS_HOME}/$LANG/Dockerfile.standalone ${WHANOS_HOME}/$LANG/
   docker tag whanos-$LANG-standalone:latest $REGISTRY/whanos-$LANG-standalone:latest
@@ -52,41 +51,28 @@ echo "All images built successfully!"
 }
 
 languages.each { lang ->
-    job("Whanos/Images/build-${lang}-base") {
-        displayName("Build ${lang.capitalize()} Base Image")
+    job("Whanos base images/whanos-${lang}") {
+        displayName("whanos-${lang}")
         description("Build ${lang} base image for Whanos platform")
 
         steps {
             shell("""#!/bin/bash
 set -e
-REGISTRY="\${DOCKER_REGISTRY_HOST:-localhost}:\${DOCKER_REGISTRY_PORT:-5000}"
+REGISTRY=\"\${DOCKER_REGISTRY_HOST:-localhost}:\${DOCKER_REGISTRY_PORT:-5000}\"
 WHANOS_HOME="/var/lib/jenkins/whanos-images"
-docker build -t whanos-${lang}-base:latest -f \${WHANOS_HOME}/${lang}/Dockerfile.base \${WHANOS_HOME}/${lang}/
-docker tag whanos-${lang}-base:latest \$REGISTRY/whanos-${lang}-base:latest
-docker push \$REGISTRY/whanos-${lang}-base:latest
-            """)
-        }
-    }
 
-    job("Whanos/Images/build-${lang}-standalone") {
-        displayName("Build ${lang.capitalize()} Standalone Image")
-        description("Build ${lang} standalone image for Whanos platform")
+docker login "$REGISTRY" -u "${DOCKER_REGISTRY_USER:-$JENKINS_USERNAME}" -p "${DOCKER_REGISTRY_PASSWORD:-$JENKINS_ADMIN_PASSWORD}" || true
 
-        steps {
-            shell("""#!/bin/bash
-set -e
-REGISTRY="\${DOCKER_REGISTRY_HOST:-localhost}:\${DOCKER_REGISTRY_PORT:-5000}"
-WHANOS_HOME="/var/lib/jenkins/whanos-images"
-docker build -t whanos-${lang}-standalone:latest -f \${WHANOS_HOME}/${lang}/Dockerfile.standalone \${WHANOS_HOME}/${lang}/
-docker tag whanos-${lang}-standalone:latest \$REGISTRY/whanos-${lang}-standalone:latest
-docker push \$REGISTRY/whanos-${lang}-standalone:latest
+docker build -t whanos-${lang}:latest -f \${WHANOS_HOME}/${lang}/Dockerfile.base \${WHANOS_HOME}/${lang}/
+docker tag whanos-${lang}:latest $REGISTRY/whanos-${lang}:latest
+docker push $REGISTRY/whanos-${lang}:latest
             """)
         }
     }
 }
 
-job('Whanos/link-project') {
-    displayName('Link Project')
+job('link-project') {
+    displayName('link-project')
     description('Link a Git repository to Whanos for automatic CI/CD')
 
     parameters {
@@ -99,86 +85,113 @@ job('Whanos/link-project') {
     steps {
         dsl {
             text('''
-def projectName = "${PROJECT_NAME}"
-def repoUrl = "${REPO_URL}"
-def language = "${LANGUAGE}"
-def enableK8s = ${ENABLE_K8S_DEPLOY}
+import groovy.json.JsonSlurper
 
-pipelineJob("Whanos/Projects/${projectName}") {
+def projectName = "${PROJECT_NAME}"
+if (!projectName?.trim()) {
+  projectName = new URL("${REPO_URL}").path.tokenize('/')[-1].replaceAll(/\.git$/, '')
+}
+def repoUrl = "${REPO_URL}"
+
+def detectLanguageScript = '''#!/bin/bash
+set -e
+if [ -f Makefile ]; then echo c; exit 0; fi
+if [ -d app ] && [ -f app/pom.xml ]; then echo java; exit 0; fi
+if [ -f package.json ]; then echo javascript; exit 0; fi
+if [ -f requirements.txt ]; then echo python; exit 0; fi
+if [ -d app ] && [ -f app/main.bf ] && [ ! -f package.json ] && [ ! -f requirements.txt ]; then echo befunge; exit 0; fi
+echo unknown; exit 0
+'''
+
+pipelineJob("Projects/${projectName}") {
   displayName("${projectName}")
-  description("Whanos project: ${projectName} (${language})")
-  
+  description("Whanos project: ${projectName}")
   properties {
     pipelineTriggers {
-      triggers { scm('H/5 * * * *') }
+      triggers { scm('H/1 * * * *') }
     }
   }
-  
+
   definition {
     cps {
       script("""
         pipeline {
           agent any
-          
+
           environment {
             REGISTRY = "${DOCKER_REGISTRY_HOST:-localhost}:${DOCKER_REGISTRY_PORT:-5000}"
             IMAGE_NAME = '${projectName}'
             IMAGE_TAG = 'latest'
           }
-          
+
           stages {
             stage('Checkout') {
               steps {
                 git url: '${repoUrl}', branch: 'main'
               }
             }
-            
-            stage('Build Docker Image') {
+            stage('Detect language') {
               steps {
                 script {
-                  echo 'Building Docker image...'
+                  sh 'echo Detecting language...'
+                  env.LANG_DETECTED = sh(returnStdout: true, script: '''${detectLanguageScript}''').trim()
+                  echo "Detected language: ${env.LANG_DETECTED}"
+                  if (env.LANG_DETECTED == 'unknown') {
+                    error 'Unsupported or non Whanos-compatible repository layout.'
+                  }
+                }
+              }
+            }
+            stage('Build image') {
+              steps {
+                script {
+                  def hasDockerfile = fileExists('Dockerfile')
+                  def baseOrStandalone = hasDockerfile ? 'base' : 'standalone'
+                  def baseImage = "$REGISTRY/whanos-${env.LANG_DETECTED}:latest"
+                  sh """
+                    echo Using base image: ${baseImage}
+                    if [ ! -f Dockerfile ]; then
+                      echo 'No Dockerfile detected, using standalone build path'
+                    fi
+                  """
+                  if (!hasDockerfile) {
+                    sh """
+                      # Build user app image from Whanos standalone image by sending repo context
+                      docker build --pull -t ${IMAGE_NAME}:${IMAGE_TAG} -f /var/lib/jenkins/whanos-images/${env.LANG_DETECTED}/Dockerfile.standalone .
+                    """
+                  } else {
+                    sh """
+                      # Ensure FROM points to whanos base image in user Dockerfile
+                      if ! grep -qi "^from.*whanos-${env.LANG_DETECTED}" Dockerfile; then
+                        echo 'WARNING: Dockerfile does not start with a Whanos base image'
+                      fi
+                      docker build --pull -t ${IMAGE_NAME}:${IMAGE_TAG} .
+                    """
+                  }
                   sh '''
-                    docker build -t \\${IMAGE_NAME}:\\${IMAGE_TAG} .
-                    docker tag \\${IMAGE_NAME}:\\${IMAGE_TAG} \\${REGISTRY}/\\${IMAGE_NAME}:\\${IMAGE_TAG}
+                    docker tag ${IMAGE_NAME}:${IMAGE_TAG} ${REGISTRY}/${IMAGE_NAME}:${IMAGE_TAG}
+                    echo Pushing to ${REGISTRY}/${IMAGE_NAME}:${IMAGE_TAG}
+                    docker login "$REGISTRY" -u "${DOCKER_REGISTRY_USER:-$JENKINS_USERNAME}" -p "${DOCKER_REGISTRY_PASSWORD:-$JENKINS_ADMIN_PASSWORD}" || true
+                    docker push ${REGISTRY}/${IMAGE_NAME}:${IMAGE_TAG}
                   '''
                 }
               }
             }
-            
-            stage('Push to Registry') {
+            stage('Deploy (if whanos.yml)') {
+              when { expression { fileExists('whanos.yml') } }
               steps {
                 script {
-                  echo 'Pushing image to registry...'
-                  sh 'docker push \\${REGISTRY}/\\${IMAGE_NAME}:\\${IMAGE_TAG}'
-                }
-              }
-            }
-            
-            stage('Deploy to Kubernetes') {
-              when {
-                expression { ${enableK8s} && fileExists('whanos.yml') }
-              }
-              steps {
-                script {
-                  echo 'Deploying to Kubernetes...'
-                  build job: 'Whanos/Utilities/deploy-to-kubernetes', parameters: [
-                    string(name: 'APP_NAME', value: env.IMAGE_NAME),
-                    string(name: 'IMAGE_TAG', value: env.IMAGE_TAG),
-                    string(name: 'GIT_REPO', value: '${repoUrl}'),
-                    string(name: 'GIT_BRANCH', value: 'main')
-                  ]
+                  sh '''
+                    /var/lib/jenkins/whanos-templates/deploy.sh ${REGISTRY}/${IMAGE_NAME}:${IMAGE_TAG} ${IMAGE_NAME} whanos ./whanos.yml
+                  '''
                 }
               }
             }
           }
-          
+
           post {
-            success {
-              echo 'Pipeline completed successfully!'
-            }
-            failure {
-              echo 'Pipeline failed!'
-            }
+            success { echo 'Pipeline completed successfully!' }
+            failure { echo 'Pipeline failed!' }
           }
         }
       """.stripIndent())

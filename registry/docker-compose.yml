@@ -7,16 +7,12 @@ services:
     restart: unless-stopped
     ports:
       - "${REGISTRY_PORT:-5000}:5000"
+    # Rely on config/config.yml for all registry configuration to avoid env override type issues
     environment:
       REGISTRY_AUTH: "${REGISTRY_AUTH:-htpasswd}"
-      REGISTRY_AUTH_HTPPASSWD_REALM: "${REGISTRY_AUTH_HTPPASSWD_REALM:-Registry Realm}"
+      REGISTRY_AUTH_HTPASSWD_REALM: "${REGISTRY_AUTH_HTPASSWD_REALM:-Registry Realm}"
       REGISTRY_AUTH_HTPASSWD_PATH: "${REGISTRY_AUTH_HTPASSWD_PATH:-/auth/htpasswd}"
       REGISTRY_STORAGE_FILESYSTEM_ROOTDIRECTORY: "${REGISTRY_STORAGE_FILESYSTEM_ROOTDIRECTORY:-/var/lib/registry}"
-      REGISTRY_HTTP_HEADERS_Access-Control-Allow-Origin: "${REGISTRY_HTTP_HEADERS_Access-Control-Allow-Origin:-[*]}"
-      REGISTRY_HTTP_HEADERS_Access-Control-Allow-Methods: "${REGISTRY_HTTP_HEADERS_Access-Control-Allow-Methods:-[HEAD,GET,OPTIONS,DELETE]}"
-      REGISTRY_HTTP_HEADERS_Access-Control-Allow-Credentials: "${REGISTRY_HTTP_HEADERS_Access-Control-Allow-Credentials:-[true]}"
-      REGISTRY_HTTP_HEADERS_Access-Control-Allow-Headers: "${REGISTRY_HTTP_HEADERS_Access-Control-Allow-Headers:-[Authorization,Accept,Cache-Control]}"
-      REGISTRY_HTTP_HEADERS_Access-Control-Expose-Headers: "${REGISTRY_HTTP_HEADERS_Access-Control-Expose-Headers:-[Docker-Content-Digest]}"
     volumes:
       - registry-data:/var/lib/registry
       - ./auth:/auth:ro

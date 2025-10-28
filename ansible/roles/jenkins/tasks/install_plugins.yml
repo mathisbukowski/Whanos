@@ -14,6 +14,9 @@
   uri:
     url: "http://localhost:{{ jenkins_client_port }}/api/json"
     method: GET
+    user: "{{ jenkins_username }}"
+    password: "{{ jenkins_admin_password }}"
+    force_basic_auth: yes
     status_code: 200
   register: jenkins_api_status
   retries: 30
@@ -44,9 +47,11 @@
   uri:
     url: "http://localhost:{{ jenkins_client_port }}/api/json"
     method: GET
+    user: "{{ jenkins_username }}"
+    password: "{{ jenkins_admin_password }}"
+    force_basic_auth: yes
     status_code: 200
   register: jenkins_restart_status
   retries: 30
   delay: 10
   until: jenkins_restart_status.status == 200
-  
