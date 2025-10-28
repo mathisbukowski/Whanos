@@ -86,8 +86,8 @@
 - name: Wait for Jenkins to restart after CasC
   uri:
     url: "http://localhost:{{ jenkins_client_port }}"
-    status_code: 200
+    status_code: [200, 403]
   register: jenkins_casc_restart
   retries: 30
   delay: 10
-  until: jenkins_casc_restart.status in 200
+  until: jenkins_casc_restart.status in [200, 403]
