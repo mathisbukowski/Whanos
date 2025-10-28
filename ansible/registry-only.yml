@@ -1,7 +1,7 @@
 ---
 
 - name: Deploy Whanos Docker Registry
-  hosts: whanos-server
+  hosts: whanos_main
   become: yes
   
   vars:

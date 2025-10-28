@@ -21,12 +21,12 @@ storage:
 http:
   addr: :5000
   headers:
-    X-Content-Type-Options: [nosniff]
+    X-Content-Type-Options: ["nosniff"]
     Access-Control-Allow-Origin: ["*"]
     Access-Control-Allow-Methods: ["HEAD", "GET", "OPTIONS", "DELETE"]
     Access-Control-Allow-Headers: ["Authorization", "Accept", "Cache-Control"]
-    Access-Control-Max-Age: [1728000]
-    Access-Control-Allow-Credentials: [true]
+    Access-Control-Max-Age: ["1728000"]
+    Access-Control-Allow-Credentials: ["true"]
     Access-Control-Expose-Headers: ["Docker-Content-Digest"]
 
 auth:
@@ -42,5 +42,4 @@ health:
 
 compatibility:
   schema1:
-    signingkeyfile: /etc/docker/registry/key.json
-    enabled: true
+    enabled: false
