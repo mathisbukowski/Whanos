@@ -7,12 +7,22 @@
   changed_when: false
   check_mode: no
 
-- name: Update apt cache
+- name: Remove all Docker packages if Docker is installed
+  apt:
+    name: "{{ docker_packages }}"
+    state: absent
+    purge: yes
+    autoremove: yes
+  when:
+    - ansible_os_family == 'Debian'
+    - docker_check.rc == 0
+
+- name: Update apt cache after cleanup
   apt:
     update_cache: yes
-    cache_valid_time: 3600
   when: ansible_os_family == 'Debian'
   changed_when: false
+  ignore_errors: yes
 
 - name: Install required packages
   apt:
@@ -55,12 +65,6 @@
     name: python3-docker
     state: present
   when: ansible_os_family == 'Debian'
-
-- name: Install Python Docker packages (fallback for non-Debian)
-  pip:
-    name: "{{ docker_python_packages }}"
-    state: present
-  when: ansible_os_family != 'Debian'
 
 - name: Ensure Docker service is started and enabled
   systemd:

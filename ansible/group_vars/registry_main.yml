@@ -1,8 +1,8 @@
 ---
 
-docker_registry_port: 5000
-registry_ui_port: 5001
-registry_base_dir: /opt/registry
+docker_registry_port: "5000"
+registry_ui_port: "5001"
+registry_base_dir: "/opt/registry"
 registry_user: "{{ vault_registry_user }}"
 registry_password: "{{ vault_registry_password }}"
 

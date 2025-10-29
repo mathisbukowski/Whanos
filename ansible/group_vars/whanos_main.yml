@@ -1,11 +1,9 @@
 ---
 
 jenkins_port: "{{ vault_jenkins_port }}"
-registry_port: 
-registry_host: 
 
-jenkins_home: /var/lib/jenkins
-registry_data: /var/lib/registry
+jenkins_home: "/var/lib/jenkins"
+registry_data: "/var/lib/registry"
 
 docker_version: "latest"
 

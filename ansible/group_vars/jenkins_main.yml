@@ -8,29 +8,18 @@ java_package: openjdk-17-jdk
 
 docker_registry_port: 5000
 
-jenkins_plugins:
+jenkins_plugins: 
   - configuration-as-code
   - git
-  - workflow-aggregator
-  - docker-workflow
+  - github
   - job-dsl
-  - cloudbees-folder
-  - credentials-binding
-  - kubernetes
-  - kubernetes-cli
-  - pipeline-stage-view
-  - build-timeout
-  - timestamper
+  - role-strategy
+  - docker-plugin
+  - docker-build-publish
   - ws-cleanup
-  - ant
-  - gradle
-  - pipeline-github-lib
-  - ssh-slaves
-  - matrix-auth
-  - pam-auth
-  - ldap
-  - email-ext
-  - mailer
+  - parameterized-trigger
+  - conditional-buildstep
+  - multiple-scms
 
 supported_languages:
   - c
