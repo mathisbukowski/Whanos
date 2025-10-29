@@ -1,12 +1,10 @@
 ---
 
-docker_registry_port: "{{ lookup('env', 'REGISTRY_PORT') | default('5000', true) }}"
-registry_ui_port: "{{ lookup('env', 'REGISTRY_UI_PORT') | default('5001', true) }}"
-
-registry_base_dir: "{{ lookup('env', 'REGISTRY_BASE_DIR') | default('/opt/whanos-registry', true) }}"
-
-registry_user: "{{ lookup('env', 'REGISTRY_USER') | default('whanos', true) }}"
-registry_password: "{{ lookup('env', 'REGISTRY_PASSWORD') | default(lookup('password', '/dev/null length=25 chars=ascii_letters,digits'), true) }}"
+docker_registry_port: 5000
+registry_ui_port: 5001
+registry_base_dir: /opt/registry
+registry_user: "{{ vault_registry_user }}"
+registry_password: "{{ vault_registry_password }}"
 
 scripts_source_dir: "{{ playbook_dir }}/../scripts"
 registry_source_dir: "{{ playbook_dir }}/../registry"

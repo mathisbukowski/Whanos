@@ -1,14 +1,12 @@
 ---
 
-jenkins_username: "{{ lookup('env', 'JENKINS_USERNAME') | default('admin', true) }}"
-jenkins_admin_password: "{{ lookup('env', 'JENKINS_ADMIN_PASSWORD') | default('changeme', true) }}"
-jenkins_client_port: "{{ lookup('env', 'JENKINS_CLIENT_PORT') | default('8080', true) }}"
-jenkins_home: /var/lib/jenkins
+jenkins_username: "{{ vault_jenkins_username }}"
+jenkins_admin_password: "{{ vault_jenkins_password }}"
+jenkins_client_port: 8080
 
 java_package: openjdk-17-jdk
 
-docker_registry_host: "{{ lookup('env', 'DOCKER_REGISTRY_HOST') | default('localhost', true) }}"
-docker_registry_port: "{{ lookup('env', 'DOCKER_REGISTRY_PORT') | default('5000', true) }}"
+docker_registry_port: 5000
 
 jenkins_plugins:
   - configuration-as-code

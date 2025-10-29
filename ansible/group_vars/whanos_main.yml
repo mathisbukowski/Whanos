@@ -1,8 +1,29 @@
 ---
 
-jenkins_port: 8080
-registry_port: 5000
-registry_host: "{{ ansible_host }}"
+jenkins_port: "{{ vault_jenkins_port }}"
+registry_port: 
+registry_host: 
 
 jenkins_home: /var/lib/jenkins
-registry_data: /var/lib/docker-registry
+registry_data: /var/lib/registry
+
+docker_version: "latest"
+
+docker_required_packages:
+  - apt-transport-https
+  - ca-certificates
+  - curl
+  - gnupg
+  - lsb-release
+  - python3-pip
+  
+docker_packages:
+  - docker-ce
+  - docker-ce-cli
+  - containerd.io
+  - docker-buildx-plugin
+  - docker-compose-plugin
+
+docker_python_packages:
+  - docker
+  - docker-compose
