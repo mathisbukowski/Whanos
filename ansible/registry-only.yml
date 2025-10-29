@@ -4,11 +4,6 @@
   hosts: whanos_main
   become: yes
   
-  vars:
-    docker_registry_port: 5000
-    registry_ui_port: 5001
-    registry_user: whanos
-    # registry_password: "your-secure-password"  # Uncomment to set custom password
 
   pre_tasks:
     - name: Display deployment information
