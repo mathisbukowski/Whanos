@@ -1,0 +1,8 @@
+---
+
+jenkins_port: 8080
+registry_port: 5000
+registry_host: "{{ ansible_host }}"
+
+jenkins_home: /var/lib/jenkins
+registry_data: /var/lib/docker-registry
