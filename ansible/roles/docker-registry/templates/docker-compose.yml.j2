@@ -1,0 +1,52 @@
+
+version: '3.8'
+
+services:
+  registry:
+    image: registry:2
+    container_name: whanos-registry
+    restart: unless-stopped
+    ports:
+      - "{{ docker_registry_port }}:5000"
+    environment:
+      REGISTRY_AUTH: htpasswd
+      REGISTRY_AUTH_HTPASSWD_REALM: "Registry Realm"
+      REGISTRY_AUTH_HTPASSWD_PATH: /auth/htpasswd
+      REGISTRY_STORAGE_FILESYSTEM_ROOTDIRECTORY: /var/lib/registry
+    volumes:
+      - registry-data:/var/lib/registry
+      - {{ registry_base_dir }}/auth:/auth:ro
+      - {{ registry_base_dir }}/config/config.yml:/etc/docker/registry/config.yml:ro
+    networks:
+      - whanos-network
+
+  registry-ui:
+    image: joxit/docker-registry-ui:2.5.7
+    container_name: whanos-registry-ui
+    restart: unless-stopped
+    ports:
+      - "{{ registry_ui_port }}:80"
+    environment:
+      SINGLE_REGISTRY: "true"
+      REGISTRY_TITLE: "Whanos Docker Registry"
+      DELETE_IMAGES: "true"
+      SHOW_CONTENT_DIGEST: "true"
+      NGINX_PROXY_PASS_URL: "http://registry:5000"
+      SHOW_CATALOG_NB_TAGS: "true"
+      CATALOG_MIN_BRANCHES: "1"
+      CATALOG_MAX_BRANCHES: "1"
+      TAGLIST_PAGE_SIZE: "100"
+      REGISTRY_SECURED: "true"
+      CATALOG_ELEMENTS_LIMIT: "1000"
+    depends_on:
+      - registry
+    networks:
+      - whanos-network
+
+volumes:
+  registry-data:
+    driver: local
+
+networks:
+  whanos-network:
+    driver: bridge

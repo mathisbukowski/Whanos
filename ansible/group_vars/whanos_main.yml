@@ -1,4 +1,9 @@
---- 
+---
+
+jenkins_port: "{{ vault_jenkins_port }}"
+
+jenkins_home: "/var/lib/jenkins"
+registry_data: "/var/lib/registry"
 
 docker_version: "latest"
 
@@ -12,9 +17,11 @@ docker_required_packages:
   
 docker_packages:
   - docker-ce
+  - docker-ce-cli
   - containerd.io
+  - docker-buildx-plugin
+  - docker-compose-plugin
 
 docker_python_packages:
   - docker
   - docker-compose
-

@@ -1,21 +1,17 @@
 ---
-# Jenkins Configuration Variables
-# This file centralizes all Jenkins-related configuration
+# Jenkins default variables
+# Can be overridden by inventory vars or environment variables
 
-# Jenkins Admin Configuration
-jenkins_username: admin
+jenkins_username: "{{ lookup('env', 'JENKINS_USERNAME') | default('admin', true) }}"
 jenkins_admin_password: "{{ lookup('env', 'JENKINS_ADMIN_PASSWORD') | default('changeme', true) }}"
-jenkins_client_port: 8080
-jenkins_home: /var/lib/jenkins
+jenkins_client_port: "{{ lookup('env', 'JENKINS_CLIENT_PORT') | default('8080', true) }}"
 
-# Java Configuration
-java_package: openjdk-17-jdk
-
-# Docker Registry Configuration
 docker_registry_host: "{{ lookup('env', 'DOCKER_REGISTRY_HOST') | default('localhost', true) }}"
 docker_registry_port: "{{ lookup('env', 'DOCKER_REGISTRY_PORT') | default('5000', true) }}"
 
-# Jenkins Plugins List
+jenkins_home: /var/lib/jenkins
+java_package: openjdk-17-jdk
+
 jenkins_plugins:
   - configuration-as-code
   - git
@@ -40,16 +36,9 @@ jenkins_plugins:
   - email-ext
   - mailer
 
-# Supported Programming Languages
 supported_languages:
   - c
   - java
   - javascript
   - python
   - befunge
-
-# Paths Configuration
-jenkins_templates_source: "{{ playbook_dir }}/../jenkins/templates"
-jenkins_groovy_scripts:
-  - jenkins.groovy.j2
-  - whanos-utilities.groovy.j2

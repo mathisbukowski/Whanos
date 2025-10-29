@@ -69,3 +69,25 @@
     - jenkins.groovy
     - whanos-utilities.groovy
   notify: restart jenkins
+
+- name: Deploy Kubernetes deploy helper script
+  copy:
+    src: "{{ playbook_dir }}/../scripts/deploy.sh"
+    dest: "{{ jenkins_home }}/whanos-templates/deploy.sh"
+    owner: jenkins
+    group: jenkins
+    mode: '0755'
+
+- name: Restart Jenkins to apply CasC configuration
+  systemd:
+    name: jenkins
+    state: restarted
+
+- name: Wait for Jenkins to restart after CasC
+  uri:
+    url: "http://localhost:{{ jenkins_client_port }}"
+    status_code: [200, 403]
+  register: jenkins_casc_restart
+  retries: 30
+  delay: 10
+  until: jenkins_casc_restart.status in [200, 403]

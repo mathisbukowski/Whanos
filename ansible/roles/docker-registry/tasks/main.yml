@@ -1,5 +1,10 @@
 ---
 
+- name: Set fixed registry credentials for this run
+  set_fact:
+    registry_user_fixed: "{{ registry_user }}"
+    registry_password_fixed: "{{ registry_password }}"
+
 - name: Create registry base directory
   file:
     path: "{{ registry_base_dir }}"
@@ -8,21 +13,16 @@
     group: root
     mode: '0755'
 
-- name: Copy entire registry directory structure
-  synchronize:
-    src: "{{ registry_source_dir }}/"
-    dest: "{{ registry_base_dir }}/"
-    delete: no
-    recursive: yes
-  delegate_to: "{{ inventory_hostname }}"
-
-- name: Create auth directory if it doesn't exist
+- name: Create registry subdirectories
   file:
-    path: "{{ registry_base_dir }}/auth"
+    path: "{{ registry_base_dir }}/{{ item }}"
     state: directory
     owner: root
     group: root
     mode: '0755'
+  loop:
+    - auth
+    - config
 
 - name: Check if htpasswd utility is available
   command: which htpasswd
@@ -37,7 +37,7 @@
     update_cache: yes
   when: 
     - htpasswd_check.rc != 0
-    - ansible_os_family == "Debian"
+    - ansible_os_family == 'Debian'
 
 - name: Install httpd-tools for htpasswd (RedHat/CentOS)
   yum:
@@ -45,10 +45,10 @@
     state: present
   when: 
     - htpasswd_check.rc != 0
-    - ansible_os_family == "RedHat"
+    - ansible_os_family == 'RedHat'
 
 - name: Generate htpasswd file for registry authentication
-  command: htpasswd -Bbn {{ registry_user }} {{ registry_password }}
+  command: htpasswd -Bbn {{ registry_user_fixed }} {{ registry_password_fixed }}
   register: htpasswd_content
   changed_when: false
   no_log: true
@@ -62,28 +62,23 @@
     mode: '0600'
   no_log: true
 
-- name: Create .env file for docker-compose
+- name: Deploy registry config from template
   template:
-    dest: "{{ registry_base_dir }}/.env"
+    src: config.yml.j2
+    dest: "{{ registry_base_dir }}/config/config.yml"
     owner: root
     group: root
     mode: '0644'
-    content: |
-      REGISTRY_PORT={{ docker_registry_port }}
-      REGISTRY_HOST={{ ansible_host | default('localhost') }}
-      REGISTRY_UI_PORT={{ registry_ui_port }}
-      REGISTRY_USER={{ registry_user }}
-      REGISTRY_PASSWORD={{ registry_password }}
-      REGISTRY_BASE_DIR={{ registry_base_dir }}
-      REGISTRY_AUTH=htpasswd
-      REGISTRY_AUTH_HTPPASSWD_REALM=Registry Realm
-      REGISTRY_AUTH_HTPASSWD_PATH=/auth/htpasswd
-      REGISTRY_STORAGE_FILESYSTEM_ROOTDIRECTORY=/var/lib/registry
-      REGISTRY_HTTP_HEADERS_Access-Control-Allow-Origin=[*]
-      REGISTRY_HTTP_HEADERS_Access-Control-Allow-Methods=[HEAD,GET,OPTIONS,DELETE]
-      REGISTRY_HTTP_HEADERS_Access-Control-Allow-Credentials=[true]
-      REGISTRY_HTTP_HEADERS_Access-Control-Allow-Headers=[Authorization,Accept,Cache-Control]
-      REGISTRY_HTTP_HEADERS_Access-Control-Expose-Headers=[Docker-Content-Digest]
+  notify:
+    - Restart registry container
+
+- name: Deploy docker-compose file from template
+  template:
+    src: docker-compose.yml.j2
+    dest: "{{ registry_base_dir }}/docker-compose.yml"
+    owner: root
+    group: root
+    mode: '0644'
 
 - name: Check if docker-compose is installed
   command: docker compose version
@@ -98,30 +93,23 @@
     chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
   when: docker_compose_check.rc != 0
 
-- name: Copy registry management scripts
-  copy:
-    src: "{{ item }}"
-    dest: "{{ registry_base_dir }}/{{ item | basename }}"
-    owner: root
-    group: root
-    mode: '0755'
-  loop:
-    - "{{ scripts_source_dir }}/setup-registry.sh"
-    - "{{ scripts_source_dir }}/registry-client.sh"
-
-- name: Start registry using docker-compose
-  community.docker.docker_compose:
-    project_src: "{{ registry_base_dir }}"
-    state: present
-    pull: yes
+- name: Start registry using docker compose
+  shell: |
+    set -euo pipefail
+    cd "{{ registry_base_dir }}"
+    docker compose pull
+    docker compose up -d
+  args:
+    executable: /bin/bash
   register: registry_compose_output
+  changed_when: false
 
 - name: Wait for registry to be available
   uri:
     url: "http://localhost:{{ docker_registry_port }}/v2/"
     status_code: 200
-    user: "{{ registry_user }}"
-    password: "{{ registry_password }}"
+    user: "{{ registry_user_fixed }}"
+    password: "{{ registry_password_fixed }}"
     force_basic_auth: yes
   register: registry_status
   retries: 10
@@ -129,7 +117,7 @@
   until: registry_status.status == 200
 
 - name: Create registry credentials file
-  template:
+  copy:
     dest: "{{ registry_base_dir }}/registry-credentials.txt"
     owner: root
     group: root
@@ -139,18 +127,23 @@
       ===================================
       Registry URL: {{ ansible_host | default('localhost') }}:{{ docker_registry_port }}
       Registry UI: http://{{ ansible_host | default('localhost') }}:{{ registry_ui_port }}
-      Username: {{ registry_user }}
-      Password: {{ registry_password }}
+      Username: {{ registry_user_fixed }}
+      Password: {{ registry_password_fixed }}
       
       To login to the registry:
-      docker login {{ ansible_host | default('localhost') }}:{{ docker_registry_port }} -u {{ registry_user }} -p {{ registry_password }}
+      docker login {{ ansible_host | default('localhost') }}:{{ docker_registry_port }} -u {{ registry_user_fixed }} -p {{ registry_password_fixed }}
       
       Or use the management script:
-      {{ registry_base_dir }}/setup-registry.sh start -u {{ registry_user }} -p {{ registry_password }}
+      {{ registry_base_dir }}/setup-registry.sh start -u {{ registry_user_fixed }} -p {{ registry_password_fixed }}
       
       Or use the registry client script:
-      {{ registry_base_dir }}/registry-client.sh login -r {{ ansible_host | default('localhost') }}:{{ docker_registry_port }} -u {{ registry_user }} -p {{ registry_password }}
+      {{ registry_base_dir }}/registry-client.sh login -r {{ ansible_host | default('localhost') }}:{{ docker_registry_port }} -u {{ registry_user_fixed }} -p {{ registry_password_fixed }}
   no_log: true
+
+- name: Build and push base images
+  include_tasks: build_base_images.yml
+  when: build_base_images | default(true) | bool
+  tags: ['base-images']
 
 - name: Display registry information
   debug:
@@ -158,8 +151,8 @@
       - "Registry deployed successfully using docker-compose!"
       - "Registry URL: {{ ansible_host | default('localhost') }}:{{ docker_registry_port }}"
       - "Registry UI: http://{{ ansible_host | default('localhost') }}:{{ registry_ui_port }}"
-      - "Username: {{ registry_user }}"
-      - "Password: {{ registry_password }}"
+      - "Username: {{ registry_user_fixed }}"
+      - "Password: {{ registry_password_fixed }}"
       - "Credentials saved to: {{ registry_base_dir }}/registry-credentials.txt"
       - "Management scripts available at: {{ registry_base_dir }}/"
       - "Docker compose file: {{ registry_base_dir }}/docker-compose.yml"

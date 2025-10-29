@@ -1,13 +1,9 @@
 ---
 
 - name: Deploy Whanos platform (Docker, Registry, Jenkins)
-  hosts: whanos-server
+  hosts: whanos_main
   become: yes
   roles:
     - role: docker
     - role: docker-registry
     - role: jenkins
-  vars:
-    docker_registry_port: "{{ lookup('env', 'DOCKER_REGISTRY_PORT') | default('5000', true) }}"
-    docker_registry_host: "{{ lookup('env', 'DOCKER_REGISTRY_HOST') | default(ansible_host, true) }}"
-    

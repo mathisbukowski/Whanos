@@ -1,0 +1,29 @@
+---
+
+jenkins_username: "{{ vault_jenkins_username }}"
+jenkins_admin_password: "{{ vault_jenkins_password }}"
+jenkins_client_port: 8080
+
+java_package: openjdk-17-jdk
+
+docker_registry_port: 5000
+
+jenkins_plugins: 
+  - configuration-as-code
+  - git
+  - github
+  - job-dsl
+  - role-strategy
+  - docker-plugin
+  - docker-build-publish
+  - ws-cleanup
+  - parameterized-trigger
+  - conditional-buildstep
+  - multiple-scms
+
+supported_languages:
+  - c
+  - java
+  - javascript
+  - python
+  - befunge

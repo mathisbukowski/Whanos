@@ -1,0 +1,13 @@
+---
+
+- name: restart docker
+  systemd:
+    name: docker
+    state: restarted
+  when: not ansible_check_mode
+
+- name: reload docker
+  systemd:
+    name: docker
+    state: reloaded
+  when: not ansible_check_mode

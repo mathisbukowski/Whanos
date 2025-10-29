@@ -1,57 +1,146 @@
 ---
 
-- name: Build Whanos base images for all supported languages
-  block:
-    - name: Find all Dockerfile.base files
-      find:
-        paths: "{{ playbook_dir }}/../images"
-        patterns: "Dockerfile.base"
-        recurse: yes
-      register: base_dockerfiles
-      delegate_to: localhost
+- name: Find all Dockerfile.base files
+  find:
+    paths: "{{ images_source_dir }}"
+    patterns: "Dockerfile.base"
+    recurse: yes
+  register: base_dockerfiles
+  delegate_to: localhost
+  become: no
 
-    - name: Build and push base images
-      block:
-        - name: Extract language name from path
-          set_fact:
-            language_name: "{{ item.path | dirname | basename }}"
+- name: Display found Dockerfiles
+  debug:
+    msg: "Found {{ base_dockerfiles.files | length }} Dockerfile.base files"
 
-        - name: Build base image
-          community.docker.docker_image:
-            name: "whanos-{{ language_name }}"
-            tag: latest
-            source: build
-            build:
-              path: "{{ item.path | dirname }}"
-              dockerfile: Dockerfile.base
-            state: present
-          register: build_result
+- name: Check if Docker daemon.json exists
+  stat:
+    path: /etc/docker/daemon.json
+  register: daemon_json_stat
+  when: base_dockerfiles.files | length > 0
 
-        - name: Tag image for registry
-          command: >
-            docker tag whanos-{{ language_name }}:latest 
-            {{ ansible_host | default('localhost') }}:{{ docker_registry_port }}/whanos-{{ language_name }}:latest
-          when: build_result is succeeded
+- name: Read existing Docker daemon.json
+  slurp:
+    src: /etc/docker/daemon.json
+  register: daemon_json_content
+  when: 
+    - base_dockerfiles.files | length > 0
+    - daemon_json_stat.stat.exists
 
-        - name: Login to registry
-          community.docker.docker_login:
-            registry_url: "{{ ansible_host | default('localhost') }}:{{ docker_registry_port }}"
-            username: "{{ registry_user }}"
-            password: "{{ registry_password }}"
-            reauthorize: yes
+- name: Parse existing Docker daemon.json
+  set_fact:
+    docker_daemon_config: "{{ daemon_json_content.content | b64decode | from_json }}"
+  when: 
+    - base_dockerfiles.files | length > 0
+    - daemon_json_stat.stat.exists
 
-        - name: Push image to registry
-          community.docker.docker_image:
-            name: "{{ ansible_host | default('localhost') }}:{{ docker_registry_port }}/whanos-{{ language_name }}"
-            tag: latest
-            push: yes
-            source: local
-          when: build_result is succeeded
+- name: Set default Docker daemon config if file doesn't exist
+  set_fact:
+    docker_daemon_config: {}
+  when: 
+    - base_dockerfiles.files | length > 0
+    - not daemon_json_stat.stat.exists
 
-      loop: "{{ base_dockerfiles.files }}"
-      when: base_dockerfiles.files | length > 0
+- name: Add insecure registry to Docker daemon config
+  set_fact:
+    docker_daemon_config: "{{ docker_daemon_config | combine({'insecure-registries': (docker_daemon_config['insecure-registries'] | default([])) + [ansible_host ~ ':' ~ docker_registry_port] | unique }) }}"
+  when: base_dockerfiles.files | length > 0
 
-- name: Display built images
+- name: Write updated Docker daemon.json
+  copy:
+    content: "{{ docker_daemon_config | to_nice_json }}"
+    dest: /etc/docker/daemon.json
+    owner: root
+    group: root
+    mode: '0644'
+  when: base_dockerfiles.files | length > 0
+
+- name: Restart Docker service to apply insecure registry config
+  systemd:
+    name: docker
+    state: restarted
+    daemon_reload: yes
+  when: base_dockerfiles.files | length > 0
+
+- name: Wait for Docker to be ready
+  wait_for:
+    timeout: 10
+  when: base_dockerfiles.files | length > 0
+
+- name: Extract language name from path
+  set_fact:
+    language_name: "{{ item.path | dirname | basename }}"
+  loop: "{{ base_dockerfiles.files }}"
+  register: language_names_result
+
+- name: Display building image
+  debug:
+    msg: "Building image for language: {{ item.path | dirname | basename }}"
+  loop: "{{ base_dockerfiles.files }}"
+
+- name: Copy Dockerfile directory to remote
+  copy:
+    src: "{{ item.path | dirname }}/"
+    dest: "/tmp/whanos-build-{{ item.path | dirname | basename }}/"
+    mode: '0755'
+  loop: "{{ base_dockerfiles.files }}"
+  when: base_dockerfiles.files | length > 0
+
+- name: Build base image
+  community.docker.docker_image:
+    name: "whanos-{{ item.path | dirname | basename }}"
+    tag: latest
+    source: build
+    build:
+      path: "/tmp/whanos-build-{{ item.path | dirname | basename }}"
+      dockerfile: Dockerfile.base
+    state: present
+  loop: "{{ base_dockerfiles.files }}"
+  register: build_results
+  when: base_dockerfiles.files | length > 0
+
+- name: Tag image for registry
+  command: >
+    docker tag whanos-{{ item.item.path | dirname | basename }}:latest 
+    {{ ansible_host | default('localhost') }}:{{ docker_registry_port }}/whanos-{{ item.item.path | dirname | basename }}:latest
+  loop: "{{ build_results.results }}"
+  when: 
+    - base_dockerfiles.files | length > 0
+    - item is succeeded
+
+- name: Login to registry
+  community.docker.docker_login:
+    registry_url: "{{ ansible_host | default('localhost') }}:{{ docker_registry_port }}"
+    username: "{{ registry_user_fixed }}"
+    password: "{{ registry_password_fixed }}"
+    reauthorize: yes
+  when: base_dockerfiles.files | length > 0
+
+- name: Push image to registry
+  community.docker.docker_image:
+    name: "{{ ansible_host | default('localhost') }}:{{ docker_registry_port }}/whanos-{{ item.item.path | dirname | basename }}"
+    tag: latest
+    push: yes
+    source: local
+  loop: "{{ build_results.results }}"
+  when: 
+    - base_dockerfiles.files | length > 0
+    - item is succeeded
+
+- name: Clean up build directories
+  file:
+    path: "/tmp/whanos-build-{{ item.path | dirname | basename }}"
+    state: absent
+  loop: "{{ base_dockerfiles.files }}"
+  when: base_dockerfiles.files | length > 0
+
+- name: Display success for each image
+  debug:
+    msg: "✓ Successfully built and pushed whanos-{{ item.path | dirname | basename }}:latest"
+  loop: "{{ base_dockerfiles.files }}"
+  when: base_dockerfiles.files | length > 0
+
+- name: Display built images summary
   debug:
     msg: "Successfully built and pushed {{ base_dockerfiles.files | length }} base images to registry"
   when: base_dockerfiles.files | length > 0

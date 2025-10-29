@@ -1,0 +1,38 @@
+#!groovy
+
+import jenkins.model.*
+import hudson.security.*
+
+def instance = Jenkins.getInstance()
+
+println "=== Whanos: Creating Jenkins admin user ==="
+
+// Create security realm if it doesn't exist
+def hudsonRealm = new HudsonPrivateSecurityRealm(false)
+
+// Check if user already exists
+def existingUser = null
+try {
+    existingUser = hudsonRealm.getUser("{{ jenkins_username }}")
+} catch (Exception e) {
+    // User doesn't exist, will create
+}
+
+if (existingUser == null) {
+    println "Creating new admin user: {{ jenkins_username }}"
+    hudsonRealm.createAccount("{{ jenkins_username }}", "{{ jenkins_admin_password }}")
+} else {
+    println "Admin user '{{ jenkins_username }}' already exists"
+}
+
+instance.setSecurityRealm(hudsonRealm)
+
+// Set authorization strategy
+def strategy = new FullControlOnceLoggedInAuthorizationStrategy()
+strategy.setAllowAnonymousRead(false)
+instance.setAuthorizationStrategy(strategy)
+
+instance.save()
+
+println "=== Whanos: Admin user '{{ jenkins_username }}' is ready ==="
+
