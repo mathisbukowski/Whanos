@@ -2,10 +2,10 @@
 
 docker_registry_port: "5000"
 registry_ui_port: "5001"
-registry_base_dir: "/opt/registry"
+registry_base_dir: "/opt/whanos-registry"
 registry_user: "{{ vault_registry_user }}"
 registry_password: "{{ vault_registry_password }}"
 
 scripts_source_dir: "{{ playbook_dir }}/../scripts"
-registry_source_dir: "{{ playbook_dir }}/../registry"
+images_source_dir: "{{ playbook_dir }}/../images"
 
