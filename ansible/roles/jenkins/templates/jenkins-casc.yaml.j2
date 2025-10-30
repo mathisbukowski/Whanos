@@ -1,0 +1,33 @@
+jenkins:
+  securityRealm:
+    local:
+      allowsSignup: false
+      users:
+        - id: "admin"
+          name: "{{ jenkins_password }}"
+          password: "{{ jenkins_password }}"
+
+  authorizationStrategy:
+    globalMatrix:
+      permissions:
+        - "Overall/Administer:admin"
+        - "Overall/Read:authenticated"
+
+  globalNodeProperties:
+    - envVars:
+        env:
+          - key: "DOCKER_REGISTRY_HOST"
+            value: "localhost"
+          - key: "DOCKER_REGISTRY_PORT"
+            value: 5000
+          - key: "WHANOS_HOME"
+            value: "{{ jenkins_home }}/whanos-images"
+          - key: "K8S_TEMPLATES"
+            value: "{{ jenkins_home }}/whanos-templates/k8s"
+
+unclassified:
+  location:
+    url: "http://{{ ansible_host }}:{{ jenkins_client_port }}/"
+
+jobs:
+  - file: "{{ jenkins_home }}/whanos-templates/jenkins.groovy"

@@ -1,57 +1,47 @@
 ---
 
-- name: Install Jenkins CLI
+- name: Download Jenkins plugin installation manager
   get_url:
-    url: "http://localhost:{{ jenkins_client_port }}/jnlpJars/jenkins-cli.jar"
-    dest: "{{ jenkins_home }}/jenkins-cli.jar"
+    url: "https://github.com/jenkinsci/plugin-installation-manager-tool/releases/download/2.12.13/jenkins-plugin-manager-2.12.13.jar"
+    dest: "/tmp/jenkins-plugin-manager.jar"
+    mode: '0644'
+
+- name: Create plugins directory
+  file:
+    path: "{{ jenkins_home }}/plugins"
+    state: directory
     owner: jenkins
     group: jenkins
+    mode: '0755'
+
+- name: Create plugin list file
+  copy:
+    content: |
+      {% for plugin in jenkins_plugins %}
+      {{ plugin }}
+      {% endfor %}
+    dest: "/tmp/jenkins-plugins.txt"
     mode: '0644'
-  retries: 5
-  delay: 10
 
-- name: Wait for Jenkins to be fully ready
-  uri:
-    url: "http://localhost:{{ jenkins_client_port }}/api/json"
-    method: GET
-    user: "{{ jenkins_username }}"
-    password: "{{ jenkins_admin_password }}"
-    force_basic_auth: yes
-    status_code: 200
-  register: jenkins_api_status
-  retries: 30
-  delay: 10
-  until: jenkins_api_status.status == 200
+- name: Install Jenkins plugins using plugin manager
+  shell: |
+    java -jar /tmp/jenkins-plugin-manager.jar \
+      --war /usr/share/java/jenkins.war \
+      --plugin-download-directory {{ jenkins_home }}/plugins \
+      --plugin-file /tmp/jenkins-plugins.txt
+  become: true
+  become_user: jenkins
+  register: plugin_install
+  ignore_errors: true
 
-- name: Install Jenkins plugins
-  jenkins_plugin:
-    name: "{{ item }}"
-    url_username: "{{ jenkins_username }}"
-    url_password: "{{ jenkins_admin_password }}"
-    url: "http://localhost:{{ jenkins_client_port }}"
-    state: present
-    with_dependencies: yes
-  loop: "{{ jenkins_plugins }}"
-  notify: restart jenkins
+- name: Display plugin installation result
+  debug:
+    var: plugin_install.stdout_lines
 
-- name: Wait for plugins to be installed
-  pause:
-    seconds: 30
-
-- name: Restart Jenkins after plugin installation
-  systemd:
-    name: jenkins
-    state: restarted
-
-- name: Wait for Jenkins to restart
-  uri:
-    url: "http://localhost:{{ jenkins_client_port }}/api/json"
-    method: GET
-    user: "{{ jenkins_username }}"
-    password: "{{ jenkins_admin_password }}"
-    force_basic_auth: yes
-    status_code: 200
-  register: jenkins_restart_status
-  retries: 30
-  delay: 10
-  until: jenkins_restart_status.status == 200
+- name: Ensure correct permissions on plugins
+  file:
+    path: "{{ jenkins_home }}/plugins"
+    owner: jenkins
+    group: jenkins
+    recurse: yes
+    mode: '0755'
