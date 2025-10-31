@@ -1,0 +1,101 @@
+folder('Whanos base images') {
+    displayName('Whanos base images')
+    description('Whanos base images build jobs')
+}
+
+folder('Projects') {
+    displayName('Projects')
+    description('Linked project builds')
+}
+
+def languages = [{% for lang in supported_languages %}'{{ lang }}'{% if not loop.last %}, {% endif %}{% endfor %}]
+
+languages.each { lang ->
+    job("Whanos base images/whanos-${lang}") {
+        displayName("whanos-${lang}")
+        description("Build ${lang} base image for Whanos platform")
+
+        steps {
+            shell("""#!/bin/bash
+set -e
+echo "Building whanos-${lang} base image..."
+REGISTRY="{{ ansible_host }}:5000"
+cd {{ jenkins_home }}/whanos-images/${lang}
+
+docker build -t whanos-${lang}:latest -f Dockerfile.base .
+docker tag whanos-${lang}:latest \$REGISTRY/whanos-${lang}:latest
+docker push \$REGISTRY/whanos-${lang}:latest
+
+echo "whanos-${lang} base image built and pushed successfully!"
+            """)
+        }
+    }
+}
+
+job('Whanos base images/Build all base images') {
+    displayName('Build all base images')
+    description('Build all Whanos base images by triggering individual build jobs')
+
+    steps {
+        languages.each { lang ->
+            downstreamParameterized {
+                trigger("Whanos base images/whanos-${lang}") {
+                    block {
+                        buildStepFailure('FAILURE')
+                        failure('FAILURE')
+                        unstable('UNSTABLE')
+                    }
+                }
+            }
+        }
+    }
+}
+
+job('link-project') {
+    displayName('link-project')
+    description('Link a Git repository to Whanos for automatic CI/CD')
+
+    parameters {
+        stringParam('REPO_URL', '', 'Git repository URL (supports private repositories)')
+        stringParam('PROJECT_NAME', '', 'Project name (will be used as job name)')
+        stringParam('GIT_CREDENTIALS_ID', '', 'Jenkins credentials ID for private repositories (optional)')
+    }
+
+    steps {
+        dsl {
+            text('''
+pipelineJob("Projects/${PROJECT_NAME}") {
+    displayName("${PROJECT_NAME}")
+    description("Whanos project: ${PROJECT_NAME}")
+    
+    properties {
+        pipelineTriggers {
+            triggers {
+                scm('* * * * *')
+            }
+        }
+    }
+    
+    definition {
+        cpsScm {
+            scm {
+                git {
+                    remote { 
+                        url("${REPO_URL}")
+                        if (binding.variables.containsKey('GIT_CREDENTIALS_ID') && GIT_CREDENTIALS_ID?.trim()) {
+                            credentials("${GIT_CREDENTIALS_ID}")
+                        }
+                    }
+                    branches('*/main', '*/master')
+                }
+            }
+            scriptPath('Jenkinsfile')
+            lightweight(true)
+        }
+    }
+}
+            ''')
+            removeAction('DELETE')
+        }
+    }
+}

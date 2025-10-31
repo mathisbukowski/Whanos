@@ -36,11 +36,6 @@
     state: present
   when: ansible_os_family == 'Debian'
 
-- name: Install PyYAML for deployment helper (RedHat/CentOS)
-  package:
-    name: python3-pyyaml
-    state: present
-  when: ansible_os_family == 'RedHat'
 
 - name: Add jenkins user to docker group
   user:
@@ -54,57 +49,47 @@
     path: /etc/default/jenkins
     regexp: '^HTTP_PORT='
     line: "HTTP_PORT={{ jenkins_client_port }}"
-  notify: restart jenkins
   when: jenkins_client_port != "8080"
 
-- name: Disable Jenkins setup wizard
-  lineinfile:
-    path: /etc/default/jenkins
-    regexp: '^JAVA_ARGS='
-    line: 'JAVA_ARGS="-Djenkins.install.runSetupWizard=false"'
-    create: yes
-  notify: restart jenkins
-
-- name: Ensure Jenkins env vars for CasC
-  blockinfile:
-    path: /etc/default/jenkins
-    block: |
-      JENKINS_USERNAME={{ jenkins_username }}
-      JENKINS_ADMIN_PASSWORD={{ jenkins_admin_password }}
-      JENKINS_CLIENT_PORT={{ jenkins_client_port }}
-    create: yes
-  notify: restart jenkins
-
-- name: Create Jenkins init.groovy.d directory
+- name: Create Jenkins CasC configuration directory
   file:
-    path: "{{ jenkins_home }}/init.groovy.d"
+    path: "{{ jenkins_home }}/casc_configs"
     state: directory
     owner: jenkins
     group: jenkins
     mode: '0755'
 
-- name: Deploy admin user bootstrap script
+- name: Deploy Jenkins Configuration as Code YAML
   template:
-    src: 01-create-admin.groovy.j2
-    dest: "{{ jenkins_home }}/init.groovy.d/01-create-admin.groovy"
+    src: jenkins-casc.yaml.j2
+    dest: "{{ jenkins_home }}/casc_configs/jenkins.yaml"
     owner: jenkins
     group: jenkins
     mode: '0644'
+- name: Configure Jenkins with CasC and disable setup wizard
+  lineinfile:
+    path: /etc/default/jenkins
+    regexp: '^JAVA_ARGS='
+    line: 'JAVA_ARGS="-Djenkins.install.runSetupWizard=false -Dcasc.jenkins.config={{ jenkins_home }}/casc_configs/jenkins.yaml"'
 
-- name: Ensure Jenkins service is started and enabled
+
+- name: Install Jenkins plugins BEFORE first start
+  include_tasks: install_plugins.yml
+
+- name: Start Jenkins service
   systemd:
     name: jenkins
     state: started
     enabled: yes
 
-- name: Wait for Jenkins HTTP endpoint (pre-auth states acceptable)
+- name: Wait for Jenkins HTTP endpoint
   uri:
     url: "http://localhost:{{ jenkins_client_port }}"
-    status_code: [200, 401, 403]
+    status_code: [200, 403]
   register: jenkins_status
-  retries: 30
+  retries: 60
   delay: 10
-  until: jenkins_status.status in [200, 401, 403]
+  until: jenkins_status.status in [200, 403]
 
 - name: Copy Whanos Dockerfiles to Jenkins server
   copy:
@@ -122,49 +107,41 @@
     group: jenkins
     mode: '0644'
 
-- name: Wait for Jenkins API (authenticated)
+- name: Create whanos-templates directory
+  file:
+    path: "{{ jenkins_home }}/whanos-templates"
+    state: directory
+    owner: jenkins
+    group: jenkins
+    mode: '0755'
+
+- name: Deploy Whanos main configuration Groovy script
+  template:
+    src: whanos-config.groovy.j2
+    dest: "{{ jenkins_home }}/whanos-templates/jenkins.groovy"
+    owner: jenkins
+    group: jenkins
+    mode: '0644'
+
+- name: Wait for Jenkins to fully initialize
+  pause:
+    seconds: 60
+
+- name: Test Jenkins authentication
   uri:
     url: "http://localhost:{{ jenkins_client_port }}/api/json"
     method: GET
     status_code: 200
     user: "{{ jenkins_username }}"
-    password: "{{ jenkins_admin_password }}"
+    password: "{{ jenkins_password }}"
     force_basic_auth: yes
-  register: jenkins_auth_api
-  retries: 30
+    validate_certs: no
+  register: jenkins_auth_test
+  retries: 10
   delay: 10
-  until: jenkins_auth_api.status == 200
+  until: jenkins_auth_test.status == 200
 
-- name: Install Jenkins plugins (including Configuration as Code)
-  include_tasks: install_plugins.yml
-
-- name: Configure Jenkins using Configuration as Code (CasC)
-  include_tasks: configure_casc.yml
-
-- name: Wait for Jenkins to restart and apply CasC configuration
-  uri:
-    url: "http://localhost:{{ jenkins_client_port }}/api/json"
-    method: GET
-    status_code: 200
-    user: "{{ jenkins_username }}"
-    password: "{{ jenkins_admin_password }}"
-    force_basic_auth: yes
-  register: jenkins_casc_ready
-  retries: 30
-  delay: 10
-  until: jenkins_casc_ready.status == 200
-
-- name: Verify CasC configuration applied
-  uri:
-    url: "http://localhost:{{ jenkins_client_port }}/configuration-as-code/"
-    method: GET
-    status_code: 200
-    user: "{{ jenkins_username }}"
-    password: "{{ jenkins_admin_password }}"
-    force_basic_auth: yes
-  register: casc_status
-  failed_when: false
-
-- name: Display CasC configuration status
+- name: Display Jenkins is ready
   debug:
-    msg: "Jenkins Configuration as Code is {{ 'active' if casc_status.status == 200 else 'not accessible' }}"
+    msg: "Jenkins is ready! Login with user '{{ jenkins_username }}' at http://{{ ansible_host }}:{{ jenkins_client_port }}"
+
