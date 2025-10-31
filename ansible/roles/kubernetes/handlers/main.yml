@@ -1,0 +1,12 @@
+---
+
+- name: restart kubelet
+  systemd:
+    name: kubelet
+    state: restarted
+
+- name: restart kubernetes api server
+  systemd:
+    name: kube-apiserver
+    state: restarted
+    when: not ansible_check_mode
