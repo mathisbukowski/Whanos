@@ -7,3 +7,9 @@
     - role: docker
     - role: docker-registry
     - role: jenkins
+
+- name: Deploy Whanos platform (Kubernetes)
+  hosts: kubernetes
+  become: yes
+  roles:
+    - role: kubernetes

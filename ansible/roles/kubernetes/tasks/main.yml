@@ -1,0 +1,189 @@
+---
+
+- name: Ensure kernel modules directory exists (no-op if present)
+  file:
+    path: /etc/modules-load.d
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Load required kernel modules
+  modprobe:
+    name: "{{ item }}"
+    state: present
+  loop:
+    - overlay
+    - br_netfilter
+
+- name: Persist kernel modules
+  copy:
+    dest: /etc/modules-load.d/k8s.conf
+    content: |
+      overlay
+      br_netfilter
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Ensure sysctl settings for Kubernetes persisted
+  copy:
+    dest: /etc/sysctl.d/99-k8s.conf
+    content: |
+      net.bridge.bridge-nf-call-iptables = 1
+      net.bridge.bridge-nf-call-ip6tables = 1
+      net.ipv4.ip_forward = 1
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Reload sysctl
+  command: sysctl --system
+
+- name: Install minimal prerequisites for adding repos
+  apt:
+    name:
+      - apt-transport-https
+      - ca-certificates
+      - curl
+      - gnupg
+      - lsb-release
+    state: present
+    update_cache: yes
+    cache_valid_time: 3600
+    force_apt_get: yes
+    lock_timeout: 120
+  register: apt_prereqs_result
+  retries: 3
+  delay: 15
+  until: apt_prereqs_result is succeeded
+
+- name: Ensure apt keyrings directory exists
+  file:
+    path: /etc/apt/keyrings
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Add Kubernetes GPG key to keyrings
+  get_url:
+    url: https://pkgs.k8s.io/core:/stable:/v1.28/deb/Release.key
+    dest: /etc/apt/keyrings/kubernetes-apt-keyring.gpg
+    mode: '0644'
+    owner: root
+    group: root
+    force: yes
+
+- name: Add Kubernetes apt source (signed-by)
+  copy:
+    dest: /etc/apt/sources.list.d/kubernetes.list
+    content: |
+      deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] https://pkgs.k8s.io/core:/stable:/v1.28/deb/ /
+    owner: root
+    group: root
+    mode: '0644'
+    force: yes
+
+- name: Update apt cache (once after adding k8s repo)
+  apt:
+    update_cache: yes
+    cache_valid_time: 3600
+
+- name: Install Kubernetes packages
+  apt:
+    name:
+      - kubelet
+      - kubeadm
+      - kubectl
+    state: present
+
+- name: Hold Kubernetes packages to avoid unintended upgrades
+  dpkg_selections:
+    name: "{{ item }}"
+    selection: hold
+  loop:
+    - kubelet
+    - kubeadm
+    - kubectl
+
+- name: Initialize Kubernetes cluster (master only)
+  command: kubeadm init --pod-network-cidr=10.244.0.0/16
+  args:
+    creates: /etc/kubernetes/admin.conf
+  when: "'k8s_masters' in group_names"
+  register: kubeadm_init
+
+- name: Create .kube directory for root
+  file:
+    path: /root/.kube
+    state: directory
+    mode: '0755'
+  when: "'k8s_masters' in group_names"
+
+- name: Copy admin.conf to .kube/config
+  copy:
+    src: /etc/kubernetes/admin.conf
+    dest: /root/.kube/config
+    remote_src: yes
+    mode: '0600'
+  when: "'k8s_masters' in group_names"
+
+- name: Install Flannel CNI (master only)
+  shell: >
+    kubectl apply -f https://github.com/flannel-io/flannel/releases/latest/download/kube-flannel.yml
+    || (kubectl delete daemonset kube-flannel-ds -n kube-flannel --ignore-not-found &&
+        kubectl apply -f https://github.com/flannel-io/flannel/releases/latest/download/kube-flannel.yml)
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  when: "'k8s_masters' in group_names"
+
+- name: Generate join command (master only)
+  command: kubeadm token create --print-join-command
+  register: join_command
+  when: "'k8s_masters' in group_names"
+
+- name: Set join command as fact (master only)
+  set_fact:
+    kubernetes_join_command: "{{ join_command.stdout }}"
+  when: "'k8s_masters' in group_names"
+
+- name: Save join command to dummy host (master only)
+  add_host:
+    name: "K8S_JOIN_HOLDER"
+    join_command: "{{ kubernetes_join_command }}"
+  when: "'k8s_masters' in group_names"
+
+- name: Join worker nodes to cluster
+  command: "{{ hostvars.get('K8S_JOIN_HOLDER', {}).get('join_command') }}"
+  args:
+    creates: /etc/kubernetes/kubelet.conf
+  when:
+    - "'k8s_workers' in group_names"
+    - hostvars.get('K8S_JOIN_HOLDER', {}).get('join_command') is defined
+
+- name: Copy kubeconfig to Jenkins machine
+  fetch:
+    src: /etc/kubernetes/admin.conf
+    dest: /tmp/kubeconfig
+    flat: yes
+  when: "'k8s_masters' in group_names"
+  delegate_to: "{{ groups['k8s_masters'][0] }}"
+
+- name: Create whanos namespace (master only)
+  shell: kubectl create namespace whanos --dry-run=client -o yaml | kubectl apply -f -
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  when: "'k8s_masters' in group_names"
+
+- name: Apply Kubernetes RBAC configuration (master only)
+  shell: |
+    echo '{{ lookup("file", playbook_dir ~ "/../" ~ item) | b64encode }}' | base64 -d | kubectl apply -f -
+  args:
+    executable: /bin/bash
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  loop:
+    - k8s/namespace.yml
+    - k8s/rbac.yml
+  when: "'k8s_masters' in group_names"
