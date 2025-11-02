@@ -71,9 +71,7 @@ pipelineJob("Projects/${PROJECT_NAME}") {
     properties {
         pipelineTriggers {
             triggers {
-                pollSCM {
-                    scmpoll_spec('* * * * *')
-                }
+                scm('* * * * *')
             }
         }
     }
