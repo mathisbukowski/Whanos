@@ -13,4 +13,3 @@
 
 - name: Start Jenkins and verify it's running
   include_tasks: start_and_verify.yml
-
