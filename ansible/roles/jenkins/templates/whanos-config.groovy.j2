@@ -16,18 +16,30 @@ languages.each { lang ->
         description("Build ${lang} base image for Whanos platform")
 
         steps {
-            shell("""#!/bin/bash
+            shell('''#!/bin/bash
 set -e
 echo "Building whanos-${lang} base image..."
 REGISTRY="{{ ansible_host }}:5000"
 cd {{ jenkins_home }}/whanos-images/${lang}
 
+# Authenticate to the private registry
+if ! docker login "$REGISTRY" -u "{{ registry_user }}" --password-stdin <<'EOF'
+{{ registry_password }}
+EOF
+then
+  echo "Docker login failed for registry $REGISTRY" >&2
+  exit 1
+fi
+
 docker build -t whanos-${lang}:latest -f Dockerfile.base .
-docker tag whanos-${lang}:latest \$REGISTRY/whanos-${lang}:latest
-docker push \$REGISTRY/whanos-${lang}:latest
+docker tag whanos-${lang}:latest $REGISTRY/whanos-${lang}:latest
+docker push $REGISTRY/whanos-${lang}:latest
+
+# Logout from the registry to avoid leaving credentials behind
+docker logout "$REGISTRY" || true
 
 echo "whanos-${lang} base image built and pushed successfully!"
-            """)
+            ''')
         }
     }
 }
@@ -64,10 +76,11 @@ job('link-project') {
     steps {
         dsl {
             text('''
-pipelineJob("Projects/${PROJECT_NAME}") {
-    displayName("${PROJECT_NAME}")
-    description("Whanos project: ${PROJECT_NAME}")
-    
+
+pipelineJob("Projects/" + PROJECT_NAME) {
+    displayName(PROJECT_NAME)
+    description("Whanos project: " + PROJECT_NAME)
+
     properties {
         pipelineTriggers {
             triggers {
@@ -75,26 +88,22 @@ pipelineJob("Projects/${PROJECT_NAME}") {
             }
         }
     }
-    
+
     definition {
-        cpsScm {
-            scm {
-                git {
-                    remote { 
-                        url("${REPO_URL}")
-                        if (binding.variables.containsKey('GIT_CREDENTIALS_ID') && GIT_CREDENTIALS_ID?.trim()) {
-                            credentials("${GIT_CREDENTIALS_ID}")
-                        }
-                    }
-                    branches('*/main', '*/master')
-                }
-            }
-            scriptPath('Jenkinsfile')
-            lightweight(true)
+        cps {
+            script({
+                def pipelineFile = new File("{{ jenkins_home }}/whanos-templates/link-project-pipeline.groovy")
+                def txt = pipelineFile.text
+                txt = txt.replace('__PROJECT_NAME__', PROJECT_NAME)
+                         .replace('__REPO_URL__', REPO_URL)
+                         .replace('__GIT_CREDENTIALS_ID__', (binding.variables.containsKey('GIT_CREDENTIALS_ID') && GIT_CREDENTIALS_ID) ? GIT_CREDENTIALS_ID : '')
+                return txt
+            }())
+            sandbox(true)
         }
     }
 }
-            ''')
+''')
             removeAction('DELETE')
         }
     }

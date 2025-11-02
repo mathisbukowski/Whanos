@@ -4,10 +4,14 @@ SHELL ["/bin/bash", "-c"]
 
 WORKDIR /app
 
-COPY Makefile .
-COPY app/ app/
+# Copy whole application context (Makefile, src/, etc.)
+COPY . .
 
 RUN make && \
+    if [[ ! -x compiled-app ]]; then \
+      f=$(find . -maxdepth 1 -type f -executable | head -n1); \
+      if [[ -n "$f" ]]; then ln -sf "$f" compiled-app; fi; \
+    fi && \
     rm -rf app/ Makefile && \
     chmod +x compiled-app
 

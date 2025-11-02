@@ -1,0 +1,287 @@
+pipeline {
+  agent any
+  options { skipDefaultCheckout() }
+  triggers { pollSCM('* * * * *') }
+  environment {
+    DOCKER_REGISTRY_HOST = "{{ ansible_host }}"
+    DOCKER_REGISTRY_PORT = "5000"
+    REGISTRY = "${DOCKER_REGISTRY_HOST}:${DOCKER_REGISTRY_PORT}"
+    APP = "__PROJECT_NAME__"
+    WHANOS_HOME = "{{ jenkins_home }}/whanos-images"
+  }
+  stages {
+    stage('Checkout') {
+      steps {
+        script {
+          def creds = "__GIT_CREDENTIALS_ID__".trim() ? "__GIT_CREDENTIALS_ID__".trim() : null
+          def remoteMain = [url: "__REPO_URL__"]
+          if (creds) remoteMain.credentialsId = creds
+          try {
+            checkout([$class: 'GitSCM', branches: [[name: '*/main']], userRemoteConfigs: [remoteMain]])
+          } catch (err) {
+            def remoteMaster = [url: "__REPO_URL__"]
+            if (creds) remoteMaster.credentialsId = creds
+            checkout([$class: 'GitSCM', branches: [[name: '*/master']], userRemoteConfigs: [remoteMaster]])
+          }
+          env.GIT_COMMIT_SHORT = sh(script: 'git rev-parse --short HEAD', returnStdout: true).trim()
+        }
+      }
+    }
+    stage('Detect language') {
+      steps {
+        script {
+          def lang = ''
+          if (fileExists('Makefile')) { lang = 'c' }
+          else if (fileExists('pom.xml')) { lang = 'java' }
+          else if (fileExists('package.json')) { lang = 'javascript' }
+          else if (fileExists('requirements.txt')) { lang = 'python' }
+          else if (fileExists('app/main.bf') || fileExists('main.bf')) { lang = 'befunge' }
+          if (!lang) { error('Unsupported project: unable to detect language. Add Makefile, pom.xml, package.json, requirements.txt, or main.bf') }
+          env.WHANOS_LANG = lang
+          env.DOCKERFILE_PATH = "${WHANOS_HOME}/${lang}/Dockerfile.standalone"
+        }
+      }
+    }
+    stage('Normalize app name') {
+      steps {
+        script {
+          def s = env.APP.toLowerCase().replaceAll(/[^a-z0-9._-]/, '-')
+          s = s.replaceAll(/^-+/, '').replaceAll(/-+$/, '')
+          if (!s) { s = 'app' }
+          env.APP_SAFE = s
+          echo "Using repository/app name: ${env.APP_SAFE}"
+        }
+      }
+    }
+    stage('Prepare build context') {
+      steps {
+        sh '''
+/usr/bin/env bash <<'BASH'
+set -euo pipefail
+rm -rf whanos_build
+if [[ "${WHANOS_LANG}" == "c" ]]; then
+  echo "Preparing C build context at root"
+  mkdir -p whanos_build
+  shopt -s dotglob
+  for f in * .*; do
+    case "$f" in
+      .|..|.git|whanos_build) continue ;;
+      *) cp -r "$f" whanos_build/ ;;
+    esac
+  done
+  # Ensure app/ exists to satisfy Dockerfile COPY app/ app/
+  mkdir -p whanos_build/app
+else
+  echo "Preparing ${WHANOS_LANG} build context under app/"
+  mkdir -p whanos_build/app
+  shopt -s dotglob
+  # copy markers if present
+  for f in Makefile pom.xml package.json package-lock.json requirements.txt whanos.yml; do
+    if [[ -f "$f" ]]; then cp "$f" whanos_build/; fi
+  done
+  # if main.bf exists, ensure it's under app/
+  if [[ -f "main.bf" && ! -f "app/main.bf" ]]; then
+    mkdir -p whanos_build/app
+    cp "main.bf" whanos_build/app/
+  fi
+  # copy everything else into app (excluding .git and the build dir)
+  for f in * .*; do
+    case "$f" in
+      .|..|.git|whanos_build) continue ;;
+      Makefile|pom.xml|package.json|package-lock.json|requirements.txt|whanos.yml|main.bf) continue ;;
+      *) cp -r "$f" whanos_build/app/ ;;
+    esac
+  done
+fi
+BASH
+'''
+      }
+    }
+    stage('Build and Push image') {
+      steps {
+        sh '''
+/usr/bin/env bash <<'BASH'
+set -euo pipefail
+echo "Logging into registry ${REGISTRY}"
+if ! docker login "${REGISTRY}" -u "{{ registry_user }}" --password-stdin <<'EOF'
+{{ registry_password }}
+EOF
+then
+  echo "Docker login failed for ${REGISTRY}" >&2
+  exit 1
+fi
+IMAGE="${REGISTRY}/${APP_SAFE}:${GIT_COMMIT_SHORT}"
+LATEST="${REGISTRY}/${APP_SAFE}:latest"
+echo "Building ${IMAGE} using ${DOCKERFILE_PATH}"
+docker build -t "${IMAGE}" -f "${DOCKERFILE_PATH}" whanos_build
+docker tag "${IMAGE}" "${LATEST}"
+docker push "${IMAGE}"
+docker push "${LATEST}"
+docker logout "${REGISTRY}" || true
+BASH
+'''
+      }
+    }
+    stage('Deploy (if whanos.yml)') {
+      steps {
+        sh '''
+/usr/bin/env bash <<'BASH'
+set -euo pipefail
+if [[ -f whanos_build/whanos.yml ]]; then
+  echo "whanos.yml found -> generating/applying manifests"
+  export SERVICE_TYPE=${SERVICE_TYPE:-NodePort}
+  export IMAGE="${REGISTRY}/${APP_SAFE}:${GIT_COMMIT_SHORT}"
+  export APP_NAME="${APP_SAFE}"
+  export NAMESPACE="${NAMESPACE:-whanos}"
+  python3 - <<'PY'
+import os, sys, subprocess
+from typing import Any, Dict, List, Optional
+try:
+    import yaml
+except Exception:
+    print("Missing dependency: pyyaml. Install with: apt-get install -y python3-yaml", file=sys.stderr)
+    sys.exit(1)
+
+def load_whanos_config(path: str) -> Dict[str, Any]:
+    if not os.path.exists(path):
+        raise FileNotFoundError(f"whanos.yml not found at {path}")
+    with open(path, "r", encoding="utf-8") as f:
+        data = yaml.safe_load(f) or {}
+    if not isinstance(data, dict):
+        raise ValueError("whanos.yml must be a YAML mapping at top level")
+    return data
+
+def to_k8s_resources(resources_cfg: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    if not resources_cfg:
+        return None
+    resources: Dict[str, Any] = {}
+    for key in ("requests", "limits"):
+        if key in resources_cfg and isinstance(resources_cfg[key], dict):
+            resources[key] = {str(k): str(v) for k, v in resources_cfg[key].items()}
+    return resources or None
+
+def make_deployment(app: str, image: str, replicas: int, ports: List[int], resources_cfg: Optional[Dict[str, Any]], namespace: str) -> Dict[str, Any]:
+    container_ports = [{"containerPort": int(p)} for p in ports] if ports else None
+    deployment: Dict[str, Any] = {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "metadata": {
+            "name": app,
+            "namespace": namespace,
+            "labels": {"app": app},
+        },
+        "spec": {
+            "replicas": int(replicas),
+            "selector": {"matchLabels": {"app": app}},
+            "template": {
+                "metadata": {"labels": {"app": app}},
+                "spec": {
+                    "containers": [
+                        {
+                            "name": app,
+                            "image": image,
+                            "ports": container_ports,
+                            "resources": to_k8s_resources(resources_cfg),
+                            "imagePullPolicy": "IfNotPresent",
+                        }
+                    ]
+                },
+            },
+        },
+    }
+    containers = deployment["spec"]["template"]["spec"]["containers"][0]
+    if containers.get("ports") is None:
+        containers.pop("ports", None)
+    if containers.get("resources") is None:
+        containers.pop("resources", None)
+    return deployment
+
+SERVICE_TYPE_ENV = "SERVICE_TYPE"
+
+def make_service(app: str, ports: List[int], namespace: str) -> Optional[Dict[str, Any]]:
+    if not ports:
+        return None
+    service_type = os.getenv(SERVICE_TYPE_ENV, "NodePort")
+    ports_spec = [
+        {
+            "name": f"p{int(p)}",
+            "protocol": "TCP",
+            "port": int(p),
+            "targetPort": int(p),
+        }
+        for p in ports
+    ]
+    service: Dict[str, Any] = {
+        "apiVersion": "v1",
+        "kind": "Service",
+        "metadata": {
+            "name": f"{app}-svc",
+            "namespace": namespace,
+            "labels": {"app": app},
+        },
+        "spec": {
+            "type": service_type,
+            "selector": {"app": app},
+            "ports": ports_spec,
+        },
+    }
+    return service
+
+def dump_yaml_docs(objs: List[Dict[str, Any]]) -> str:
+    docs = []
+    for obj in objs:
+        docs.append(yaml.safe_dump(obj, sort_keys=False).strip())
+    return "\n---\n".join(docs) + "\n"
+
+def apply_with_kubectl(yaml_text: str, namespace: str) -> None:
+    subprocess.run(["kubectl", "get", "ns", namespace], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    proc = subprocess.run(["kubectl", "apply", "-f", "-"], input=yaml_text.encode("utf-8"), check=True)
+    if proc.returncode != 0:
+        raise RuntimeError("kubectl apply failed")
+
+IMAGE = os.environ.get('IMAGE')
+APP = os.environ.get('APP_NAME')
+NAMESPACE = os.environ.get('NAMESPACE', 'whanos')
+WHANOS_YML = 'whanos_build/whanos.yml'
+
+if not IMAGE or not APP:
+    print('Missing IMAGE or APP_NAME in environment', file=sys.stderr)
+    sys.exit(2)
+
+cfg = load_whanos_config(WHANOS_YML)
+deployment_cfg = cfg.get("deployment") if isinstance(cfg, dict) else None
+if not deployment_cfg:
+    print("No 'deployment' section found in whanos.yml; nothing to deploy.", file=sys.stderr)
+    sys.exit(2)
+
+replicas = int(deployment_cfg.get("replicas", 1))
+ports = deployment_cfg.get("ports", []) or []
+if not isinstance(ports, list):
+    raise ValueError("deployment.ports must be a list of integers")
+ports = [int(p) for p in ports]
+resources_cfg = deployment_cfg.get("resources") if isinstance(deployment_cfg, dict) else None
+
+dep = make_deployment(APP, IMAGE, replicas, ports, resources_cfg, NAMESPACE)
+svc = make_service(APP, ports, NAMESPACE)
+objs: List[Dict[str, Any]] = [dep]
+if svc:
+    objs.append(svc)
+
+yaml_text = dump_yaml_docs(objs)
+
+try:
+    apply_with_kubectl(yaml_text, NAMESPACE)
+except FileNotFoundError:
+    print("kubectl not found. Print the manifests instead:\n", file=sys.stderr)
+    sys.stdout.write(yaml_text)
+    sys.exit(1)
+PY
+else
+  echo "No whanos.yml found; skipping deployment."
+fi
+BASH
+'''
+      }
+    }
+  }
+}
