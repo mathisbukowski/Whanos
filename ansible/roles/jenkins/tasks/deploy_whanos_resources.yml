@@ -1,0 +1,34 @@
+---
+# Déploiement des ressources Whanos (images, templates, scripts)
+
+- name: Create whanos-templates directory
+  file:
+    path: "{{ jenkins_home }}/whanos-templates"
+    state: directory
+    owner: jenkins
+    group: jenkins
+    mode: '0755'
+
+- name: Copy Whanos Dockerfiles to Jenkins server
+  copy:
+    src: "{{ playbook_dir }}/../images/"
+    dest: "{{ jenkins_home }}/whanos-images/"
+    owner: jenkins
+    group: jenkins
+    mode: '0755'
+
+- name: Copy k8s manifests for deploy helper
+  copy:
+    src: "{{ playbook_dir }}/../k8s/"
+    dest: "{{ jenkins_home }}/whanos-templates/k8s/"
+    owner: jenkins
+    group: jenkins
+    mode: '0644'
+
+- name: Deploy Whanos main configuration Groovy script
+  template:
+    src: whanos-config.groovy.j2
+    dest: "{{ jenkins_home }}/whanos-templates/jenkins.groovy"
+    owner: jenkins
+    group: jenkins
+    mode: '0644'

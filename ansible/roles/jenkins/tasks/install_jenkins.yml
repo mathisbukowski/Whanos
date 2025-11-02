@@ -1,0 +1,46 @@
+---
+# Installation de Jenkins et ses dépendances
+
+- name: Install Java
+  apt:
+    name: "{{ java_package }}"
+    state: present
+    update_cache: yes
+
+- name: Add Jenkins GPG key
+  apt_key:
+    url: https://pkg.jenkins.io/debian-stable/jenkins.io-2023.key
+    state: present
+
+- name: Add Jenkins repository
+  apt_repository:
+    repo: "deb https://pkg.jenkins.io/debian-stable binary/"
+    state: present
+    filename: jenkins
+    update_cache: yes
+
+- name: Install Jenkins
+  apt:
+    name: jenkins
+    state: present
+
+- name: Ensure supporting tools are installed (git, curl, python3-pip)
+  apt:
+    name:
+      - git
+      - curl
+      - python3-pip
+    state: present
+
+- name: Install PyYAML for deployment helper (Debian/Ubuntu)
+  apt:
+    name: python3-yaml
+    state: present
+  when: ansible_os_family == 'Debian'
+
+- name: Add jenkins user to docker group
+  user:
+    name: jenkins
+    groups: docker
+    append: yes
+  notify: restart jenkins

@@ -1,0 +1,39 @@
+---
+# Démarrage et vérification de Jenkins
+
+- name: Start Jenkins service
+  systemd:
+    name: jenkins
+    state: started
+    enabled: yes
+
+- name: Wait for Jenkins HTTP endpoint
+  uri:
+    url: "http://localhost:{{ jenkins_client_port }}"
+    status_code: [200, 403]
+  register: jenkins_status
+  retries: 60
+  delay: 10
+  until: jenkins_status.status in [200, 403]
+
+- name: Wait for Jenkins to fully initialize
+  pause:
+    seconds: 60
+
+- name: Test Jenkins authentication
+  uri:
+    url: "http://localhost:{{ jenkins_client_port }}/api/json"
+    method: GET
+    status_code: 200
+    user: "{{ jenkins_username }}"
+    password: "{{ jenkins_password }}"
+    force_basic_auth: yes
+    validate_certs: no
+  register: jenkins_auth_test
+  retries: 10
+  delay: 10
+  until: jenkins_auth_test.status == 200
+
+- name: Display Jenkins is ready
+  debug:
+    msg: "Jenkins is ready! Login with user '{{ jenkins_username }}' at http://{{ ansible_host }}:{{ jenkins_client_port }}"
