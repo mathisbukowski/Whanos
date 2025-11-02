@@ -50,6 +50,7 @@
     regexp: '^HTTP_PORT='
     line: "HTTP_PORT={{ jenkins_client_port }}"
   when: jenkins_client_port != "8080"
+  notify: restart jenkins
 
 - name: Create Jenkins CasC configuration directory
   file:
@@ -66,46 +67,18 @@
     owner: jenkins
     group: jenkins
     mode: '0644'
+  notify: restart jenkins
+
 - name: Configure Jenkins with CasC and disable setup wizard
   lineinfile:
     path: /etc/default/jenkins
     regexp: '^JAVA_ARGS='
     line: 'JAVA_ARGS="-Djenkins.install.runSetupWizard=false -Dcasc.jenkins.config={{ jenkins_home }}/casc_configs/jenkins.yaml"'
+  notify: restart jenkins
 
 
 - name: Install Jenkins plugins BEFORE first start
   include_tasks: install_plugins.yml
-
-- name: Start Jenkins service
-  systemd:
-    name: jenkins
-    state: started
-    enabled: yes
-
-- name: Wait for Jenkins HTTP endpoint
-  uri:
-    url: "http://localhost:{{ jenkins_client_port }}"
-    status_code: [200, 403]
-  register: jenkins_status
-  retries: 60
-  delay: 10
-  until: jenkins_status.status in [200, 403]
-
-- name: Copy Whanos Dockerfiles to Jenkins server
-  copy:
-    src: "{{ playbook_dir }}/../images/"
-    dest: "{{ jenkins_home }}/whanos-images/"
-    owner: jenkins
-    group: jenkins
-    mode: '0755'
-
-- name: Copy k8s manifests for deploy helper
-  copy:
-    src: "{{ playbook_dir }}/../k8s/"
-    dest: "{{ jenkins_home }}/whanos-templates/k8s/"
-    owner: jenkins
-    group: jenkins
-    mode: '0644'
 
 - name: Create whanos-templates directory
   file:
@@ -122,6 +95,38 @@
     owner: jenkins
     group: jenkins
     mode: '0644'
+  notify: restart jenkins
+
+- name: Copy k8s manifests for deploy helper
+  copy:
+    src: "{{ playbook_dir }}/../k8s/"
+    dest: "{{ jenkins_home }}/whanos-templates/k8s/"
+    owner: jenkins
+    group: jenkins
+    mode: '0644'
+
+- name: Copy Whanos Dockerfiles to Jenkins server
+  copy:
+    src: "{{ playbook_dir }}/../images/"
+    dest: "{{ jenkins_home }}/whanos-images/"
+    owner: jenkins
+    group: jenkins
+    mode: '0755'
+
+- name: Start Jenkins service
+  systemd:
+    name: jenkins
+    state: started
+    enabled: yes
+
+- name: Wait for Jenkins HTTP endpoint
+  uri:
+    url: "http://localhost:{{ jenkins_client_port }}"
+    status_code: [200, 403]
+  register: jenkins_status
+  retries: 60
+  delay: 10
+  until: jenkins_status.status in [200, 403]
 
 - name: Wait for Jenkins to fully initialize
   pause:
@@ -144,4 +149,3 @@
 - name: Display Jenkins is ready
   debug:
     msg: "Jenkins is ready! Login with user '{{ jenkins_username }}' at http://{{ ansible_host }}:{{ jenkins_client_port }}"
-
